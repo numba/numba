@@ -1367,14 +1367,20 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         check_err(np.array([1, 2]))
         check_err(np.array([]))
-    
-    def gen_sum_array_cases(self, signed_dtypes, unsigned_dtypes):
-        for arr_dtype in signed_dtypes + unsigned_dtypes:
-            yield np.ones((5, 4, 3), arr_dtype)
-            yield np.ones(1, arr_dtype)
 
-        for arr_dtype in signed_dtypes:
-            yield np.ones((5, 4, 3), arr_dtype) * -5
+    def gen_array_cases(self, signed_dtypes, unsigned_dtypes):
+        for arr_dtype in signed_dtypes + unsigned_dtypes:
+            arr = (np.arange(60) % 7 + 1).astype(arr_dtype).reshape(5, 4, 3)
+            yield arr
+            absorbing = arr.copy()
+            absorbing[3, 2, 1] = 0
+
+            yield absorbing
+            yield np.full(1, 7, arr_dtype)
+
+            if arr_dtype in signed_dtypes:
+                yield -arr
+                yield -absorbing
 
     def test_sum(self):
         """ test sum over a whole range of dtypes, no axis or dtype parameter
@@ -1391,7 +1397,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         unsigned_dtypes = [np.uint32, np.uint64, np.bool_]
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             with self.subTest("Test np.sum with {} input ".format(arr.dtype)):
                 self.assertPreciseEqual(pyfunc(arr), cfunc(arr))
 
@@ -1409,12 +1415,40 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         unsigned_dtypes = [np.uint32, np.uint64, np.bool_]
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             for axis in (0, 1, 2):
                 if axis > len(arr.shape) - 1:
                     continue
                 with self.subTest("Testing np.sum(axis) with {} "
-                                  "input ".format(arr.dtype)):
+                                    "input ".format(arr.dtype)):
+                    self.assertPreciseEqual(pyfunc(arr, axis=axis),
+                                            cfunc(arr, axis=axis))
+
+    def test_sum_axis_kws2(self):
+        """  testing uint32 and int32 separately
+
+        uint32 and int32 must be tested separately because Numpy's current
+        behaviour is different in 64bits Windows (accumulates as int32)
+        and 64bits Linux (accumulates as int64), while Numba has decided to always
+        accumulate as int64, when the OS is 64bits. No testing has been done
+        for behaviours in 32 bits platforms.
+        """
+        pyfunc = array_sum_axis_kws
+        cfunc = jit(nopython=True)(pyfunc)
+        signed_dtypes_only_int32 = [np.int32]
+        # expected return dtypes in Numba
+        out_dtypes = {np.dtype('int32'): np.int64, np.dtype('uint32'): np.uint64,
+                      np.dtype('int64'): np.int64,
+                      np.dtype(TIMEDELTA_M): np.dtype(TIMEDELTA_M)}
+
+        unsigned_dtypes_only_uint32 = [np.uint32]
+
+        for arr in self.gen_array_cases(signed_dtypes_only_int32, unsigned_dtypes_only_uint32):
+            for axis in (0, 1, 2):
+                if axis > len(arr.shape)-1:
+                    continue
+                with self.subTest("Testing np.sum(axis) with {} "
+                                    "input ".format(arr.dtype)):
                     npy_res = pyfunc(arr, axis=axis)
                     numba_res = cfunc(arr, axis=axis)
                     if isinstance(numba_res, np.ndarray):
@@ -1445,7 +1479,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
                       np.dtype('complex64'): [np.complex64, np.complex128],
                       np.dtype('complex128'): [np.complex128]}
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             for out_dtype in out_dtypes[arr.dtype]:
                 subtest_str = ("Testing np.sum with {} input and {} output"
                                 .format(arr.dtype, out_dtype))
@@ -1472,7 +1506,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
                       np.dtype('complex64'): [np.complex64, np.complex128],
                       np.dtype('complex128'): [np.complex128]}
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             for out_dtype in out_dtypes[arr.dtype]:
                 for axis in (0, 1, 2):
                     if axis > len(arr.shape) - 1:
@@ -1592,7 +1626,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         unsigned_dtypes_no_uint32 = [np.uint64, np.bool_]
 
-        for arr in self.gen_sum_array_cases(signed_dtypes_no_int32,
+        for arr in self.gen_array_cases(signed_dtypes_no_int32,
                                             unsigned_dtypes_no_uint32):
             for axis in (0, 1, 2):
                 if axis > len(arr.shape)-1:
@@ -1621,7 +1655,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         unsigned_dtypes_only_uint32 = [np.uint32]
 
-        for arr in self.gen_sum_array_cases(signed_dtypes_only_int32,
+        for arr in self.gen_array_cases(signed_dtypes_only_int32,
                                             unsigned_dtypes_only_uint32):
             for axis in (0, 1, 2):
                 if axis > len(arr.shape)-1:
@@ -1660,7 +1694,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
                       np.dtype('complex64'): [np.complex64, np.complex128],
                       np.dtype('complex128'): [np.complex128]}
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             for out_dtype in out_dtypes[arr.dtype]:
                 for axis in (0, 1, 2):
                     if axis > len(arr.shape) - 1:
@@ -1835,14 +1869,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
                       np.dtype('complex64'): [np.complex64, np.complex128],
                       np.dtype('complex128'): [np.complex128]}
 
-        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
-            with self.subTest("Testing np.cumsum defaults with {} "
-                              "input".format(arr.dtype)):
-                nb_res_default = cfunc_default(arr)
-                py_res_default = pyfunc_default(arr)
-                self.assertEqual(py_res_default.dtype, nb_res_default.dtype)
-                self.assertPreciseEqual(py_res_default,
-                                        nb_res_default)
+        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
             for out_dtype in out_dtypes[arr.dtype]:
                 for axis in (0, 1, 2):
                     if axis > len(arr.shape) - 1:
