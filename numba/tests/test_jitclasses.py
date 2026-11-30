@@ -257,6 +257,8 @@ class TestJitClass(TestCase, MemoryLeakMixin):
         self.assertIs(obj.arr, newarr)
 
     def test_jitclass_box_creation_failure(self):
+        MemoryLeakMixin.setUp(self)
+        self.addCleanup(MemoryLeakMixin.tearDown, self)
         Vector2 = self._make_Vector2()
         ObjAndInt = namedtuple("ObjAndInt", ["obj", "n"])
 

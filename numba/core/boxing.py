@@ -505,27 +505,34 @@ def box_tuple(typ, val, c):
     Convert native array or structure *val* to a tuple object.
     """
     res = cgutils.alloca_once_value(c.builder, c.pyapi.get_null_object())
+    exit_blk = c.builder.append_basic_block("box_tuple.exit")
 
-    def decref_unboxed(start):
-        if c.context.enable_nrt:
-            for j in range(start, len(typ)):
-                item = c.builder.extract_value(val, j)
-                c.context.nrt.decref(c.builder, typ[j], item)
+    # err_blks[i] releases the NRT references of the unboxed elements i..
+    err_blks = [c.builder.append_basic_block(f"box_tuple.err.{i}")
+                for i in range(len(typ))] + [exit_blk]
+    for i, dtype in enumerate(typ):
+        with c.builder.goto_block(err_blks[i]):
+            if c.context.enable_nrt:
+                item = c.builder.extract_value(val, i)
+                c.context.nrt.decref(c.builder, dtype, item)
+            c.builder.branch(err_blks[i + 1])
 
     with ExitStack() as stack:
         tuple_val = c.pyapi.tuple_new(typ.count)
         with cgutils.early_exit_if_null(c.builder, stack, tuple_val):
-            decref_unboxed(0)
+            c.builder.branch(err_blks[0])
 
         for i, dtype in enumerate(typ):
             item = c.builder.extract_value(val, i)
             obj = c.box(dtype, item)
             with cgutils.early_exit_if_null(c.builder, stack, obj):
                 c.pyapi.decref(tuple_val)
-                decref_unboxed(i + 1)
+                c.builder.branch(err_blks[i + 1])
             c.pyapi.tuple_setitem(tuple_val, i, obj)
 
         c.builder.store(tuple_val, res)
+    c.builder.branch(exit_blk)
+    c.builder.position_at_end(exit_blk)
     return c.builder.load(res)
 
 @box(types.NamedTuple)
