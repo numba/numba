@@ -352,10 +352,15 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
 
     @needs_blas
     def test_dot_out_overlap(self):
+        # Regression tests for issues #9924 and #4454: np.dot(a, b, out=out)
+        # when `out` aliases or overlaps `a` and/or `b` in memory.
         cfunc = jit(dot3)
         align = self._aligned_copy if _is_armv7l else (lambda x: x)
 
         def check_overlap(make_inputs, expect_warning=False):
+            # `make_inputs()` returns `(a, b, out)` plus any shared backing
+            # buffer so non-output inputs and surrounding slice elements are
+            # also verified against NumPy.
             with self.assertNoNRTLeak():
                 exp_items = make_inputs()
                 got_items = make_inputs()
@@ -373,6 +378,10 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
                         got_arr, exp_arr, ignore_sign_on_zero=True
                     )
 
+        # Exact full-array aliasing across all BLAS dtypes and C/F layouts:
+        # - mv_same / vm_same: 2D/1D products via dot_3_vm -> call_xxgemv
+        # - mm_out_a / mm_out_b: 2D (3, 3) @ (3, 3) via dot_3_mm `m_m` ->
+        #   call_xxgemm (`out` is always C-order, the only layout supported)
         for dtype in self.dtypes:
             for order in 'CF':
                 def mv_same(dtype=dtype, order=order):
@@ -402,10 +411,14 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
 
         dtype = np.float64
 
+        # `out` aliases both inputs simultaneously: np.dot(a, a, out=a).
         def mm_self():
             a = align(self.sample_matrix(3, 3, dtype))
             return a, a, a
 
+        # Partial slice overlaps: `out` overwrites one C-contiguous row of C
+        # matrix `a` or one column of F matrix `a`, leaving other rows/columns
+        # untouched.
         def mv_row_slice():
             a = align(self.sample_matrix(3, 3, dtype))
             b = align(self.sample_vector(3, dtype))
@@ -416,6 +429,8 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
             b = align(self.sample_vector(3, dtype))
             return b, a, a[:, 1]
 
+        # `a`, `b`, and `out` all partially overlap different ranges of one
+        # shared 1D buffer (`buf[:2]` and `buf[18:]` act as untouched guards).
         def mm_partial_slice():
             buf = align(self.sample_vector(20, dtype))
             a = buf[2:10].reshape((2, 4))
@@ -423,26 +438,44 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
             out = buf[4:10].reshape((2, 3))
             return a, b, out, buf
 
+        # F-order `a` with C-order `out = a.T` sharing identical memory.
         def mm_transpose_view():
             a = align(self.sample_matrix(3, 3, dtype).copy(order='F'))
             b = align(self.sample_matrix(3, 3, dtype))
             return a, b, a.T
 
+        # Degenerate 2D matrix multiplications `(m, k) @ (k, n) -> (m, n)`:
+        # Both operands have `ndim == 2` (entering `dot_3_mm`), but `m == 1`
+        # (`(1, k)` single-row matrix) and/or `n == 1` (`(k, 1)` single-column
+        # matrix) makes an operand effectively a 1D vector. Rather than
+        # calling generic `call_xxgemm` (`m_m`), `dot_3_mm` dispatches these
+        # shapes inside `_ensure_non_overlapping_out` to `call_xxgemv` or
+        # `call_xxdot`:
         def mm_degenerate_mv():
+            # (3, 3) @ (3, 1) -> (3, 1) (`m > 1, n == 1`, `out` aliases `b`):
+            # exercises `dot_3_mm`'s `m_v` path (`call_xxgemv`).
             a = align(self.sample_matrix(3, 3, dtype))
             b = align(self.sample_matrix(3, 1, dtype))
             return a, b, b
 
         def mm_degenerate_vm():
+            # (1, 3) @ (3, 3) -> (1, 3) (`m == 1, n > 1`, `out` aliases `a`):
+            # exercises `dot_3_mm`'s `v_m` path (`call_xxgemv`).
             a = align(self.sample_matrix(1, 3, dtype))
             b = align(self.sample_matrix(3, 3, dtype))
             return a, b, a
 
         def mm_degenerate_vv():
+            # (1, 3) @ (3, 1) -> (1, 1) (`m == 1, n == 1`, `out=a[:, :1]`
+            # partially overlaps `a`): exercises `dot_3_mm`'s `v_v` path
+            # (`call_xxdot`).
             a = align(self.sample_matrix(1, 3, dtype))
             b = align(self.sample_matrix(3, 1, dtype))
             return a, b, a[:, :1]
 
+        # Adjacent slices in one buffer (`a_end == b_start`, `b_end ==
+        # out_start`): half-open byte extents touch without overlapping,
+        # exercising `_ensure_non_overlapping_out`'s zero-copy fast path.
         def mv_adjacent_no_overlap():
             buf = align(self.sample_vector(14, dtype))
             a = buf[1:7].reshape((2, 3))
@@ -450,6 +483,9 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
             out = buf[10:12]
             return a, b, out, buf
 
+        # Zero contracted dimension `(2, 0) @ (0, 3) -> (2, 3)` (`k == 0`) in
+        # a shared buffer: exercises `dot_3_mm`'s `empty` (`memset` zero-fill)
+        # branch without calling BLAS.
         def mm_empty_k_shared():
             buf = align(self.sample_vector(9, dtype))
             a = buf[:0].reshape((2, 0))
@@ -471,17 +507,27 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
         ):
             check_overlap(case)
 
+        # Non-contiguous (`'A'`-layout) inputs trigger `NumbaPerformanceWarning`
+        # and are copied to temporary C-contiguous arrays by `make_contiguous`
+        # before `dot_3_vm` / `dot_3_mm` runs:
         def mv_noncontig_slice():
+            # `a[::-1]` is copied by `make_contiguous`, while `out=a[1]` writes
+            # into row 1 of original `a` without corrupting rows 0 or 2.
             a = align(self.sample_matrix(3, 3, dtype))
             b = align(self.sample_vector(3, dtype))
             return a[::-1], b, a[1], a
 
         def mv_noncontig_other():
+            # `a[::-1]` is copied by `make_contiguous`, while contiguous `b`
+            # still aliases `out=b` and triggers `_ensure_non_overlapping_out`.
             a = align(self.sample_matrix(3, 3, dtype))
             b = align(self.sample_vector(3, dtype))
             return a[::-1], b, b
 
         def mm_broadcast_overlap():
+            # Zero-stride broadcast view `a` (`'A'` layout) shares `buf[1:4]`
+            # with `out = buf[1:10].reshape((3, 3))`; `make_contiguous`
+            # materializes `a` before `dot_3_mm` (`call_xxgemm`) writes `out`.
             buf = align(self.sample_vector(11, dtype))
             a = np.broadcast_to(buf[1:4], (3, 3))
             b = align(self.sample_matrix(3, 3, dtype))
@@ -495,6 +541,9 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
         ):
             check_overlap(case, expect_warning=True)
 
+        # Multi-iteration in-place loops (#4454 matrix*matrix and #9924
+        # matrix*vector): verify repeated updates match NumPy without NRT
+        # leaks or mutating the non-output operand.
         @jit
         def iter_mm(a, b, n):
             for _ in range(n):
