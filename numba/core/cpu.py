@@ -346,8 +346,6 @@ class CPUTargetOptions(_options_mixin, TargetOptions):
         elif flags.is_set('enable_veclib'):
             # An explicit opt-out overrides any vector library in the context.
             flags.veclib = 'none'
-        elif config.VECLIB is not None:
-            flags.veclib = 'none'
         if not flags.is_set("enable_pyobject"):
             flags.enable_pyobject = True
 
