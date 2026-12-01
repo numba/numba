@@ -350,6 +350,181 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
             cfunc(a, x)
         self.assertEqual(len(w), 0)
 
+    @needs_blas
+    def test_dot_out_overlap(self):
+        cfunc = jit(dot3)
+        align = self._aligned_copy if _is_armv7l else (lambda x: x)
+
+        def check_overlap(make_inputs, expect_warning=False):
+            with self.assertNoNRTLeak():
+                exp_items = make_inputs()
+                got_items = make_inputs()
+                a_exp, b_exp, out_exp = exp_items[:3]
+                a_got, b_got, out_got = got_items[:3]
+                self.assertIs(dot3(a_exp, b_exp, out_exp), out_exp)
+                with warnings.catch_warnings():
+                    if expect_warning:
+                        warnings.simplefilter(
+                            'ignore', errors.NumbaPerformanceWarning
+                        )
+                    self.assertIs(cfunc(a_got, b_got, out_got), out_got)
+                for got_arr, exp_arr in zip(got_items, exp_items):
+                    self.assertPreciseEqual(
+                        got_arr, exp_arr, ignore_sign_on_zero=True
+                    )
+
+        for dtype in self.dtypes:
+            for order in 'CF':
+                def mv_same(dtype=dtype, order=order):
+                    a = align(self.sample_matrix(3, 3, dtype).copy(order=order))
+                    b = align(self.sample_vector(3, dtype))
+                    return a, b, b
+
+                def vm_same(dtype=dtype, order=order):
+                    a = align(self.sample_matrix(3, 3, dtype).copy(order=order))
+                    b = align(self.sample_vector(3, dtype))
+                    return b, a, b
+
+                def mm_out_a(dtype=dtype, order=order):
+                    a = align(self.sample_matrix(3, 3, dtype))
+                    b = align(self.sample_matrix(3, 3, dtype).copy(order=order))
+                    return a, b, a
+
+                def mm_out_b(dtype=dtype, order=order):
+                    a = align(self.sample_matrix(3, 3, dtype).copy(order=order))
+                    b = align(self.sample_matrix(3, 3, dtype))
+                    return a, b, b
+
+                check_overlap(mv_same)
+                check_overlap(vm_same)
+                check_overlap(mm_out_a)
+                check_overlap(mm_out_b)
+
+        dtype = np.float64
+
+        def mm_self():
+            a = align(self.sample_matrix(3, 3, dtype))
+            return a, a, a
+
+        def mv_row_slice():
+            a = align(self.sample_matrix(3, 3, dtype))
+            b = align(self.sample_vector(3, dtype))
+            return a, b, a[1]
+
+        def vm_col_slice_f():
+            a = align(self.sample_matrix(3, 3, dtype).copy(order='F'))
+            b = align(self.sample_vector(3, dtype))
+            return b, a, a[:, 1]
+
+        def mm_partial_slice():
+            buf = align(self.sample_vector(20, dtype))
+            a = buf[2:10].reshape((2, 4))
+            b = buf[6:18].reshape((4, 3))
+            out = buf[4:10].reshape((2, 3))
+            return a, b, out, buf
+
+        def mm_transpose_view():
+            a = align(self.sample_matrix(3, 3, dtype).copy(order='F'))
+            b = align(self.sample_matrix(3, 3, dtype))
+            return a, b, a.T
+
+        def mm_degenerate_mv():
+            a = align(self.sample_matrix(3, 3, dtype))
+            b = align(self.sample_matrix(3, 1, dtype))
+            return a, b, b
+
+        def mm_degenerate_vm():
+            a = align(self.sample_matrix(1, 3, dtype))
+            b = align(self.sample_matrix(3, 3, dtype))
+            return a, b, a
+
+        def mm_degenerate_vv():
+            a = align(self.sample_matrix(1, 3, dtype))
+            b = align(self.sample_matrix(3, 1, dtype))
+            return a, b, a[:, :1]
+
+        def mv_adjacent_no_overlap():
+            buf = align(self.sample_vector(14, dtype))
+            a = buf[1:7].reshape((2, 3))
+            b = buf[7:10]
+            out = buf[10:12]
+            return a, b, out, buf
+
+        def mm_empty_k_shared():
+            buf = align(self.sample_vector(9, dtype))
+            a = buf[:0].reshape((2, 0))
+            b = buf[:0].reshape((0, 3))
+            out = buf[1:7].reshape((2, 3))
+            return a, b, out, buf
+
+        for case in (
+            mm_self,
+            mv_row_slice,
+            vm_col_slice_f,
+            mm_partial_slice,
+            mm_transpose_view,
+            mm_degenerate_mv,
+            mm_degenerate_vm,
+            mm_degenerate_vv,
+            mv_adjacent_no_overlap,
+            mm_empty_k_shared,
+        ):
+            check_overlap(case)
+
+        def mv_noncontig_slice():
+            a = align(self.sample_matrix(3, 3, dtype))
+            b = align(self.sample_vector(3, dtype))
+            return a[::-1], b, a[1], a
+
+        def mv_noncontig_other():
+            a = align(self.sample_matrix(3, 3, dtype))
+            b = align(self.sample_vector(3, dtype))
+            return a[::-1], b, b
+
+        def mm_broadcast_overlap():
+            buf = align(self.sample_vector(11, dtype))
+            a = np.broadcast_to(buf[1:4], (3, 3))
+            b = align(self.sample_matrix(3, 3, dtype))
+            out = buf[1:10].reshape((3, 3))
+            return a, b, out, buf
+
+        for case in (
+            mv_noncontig_slice,
+            mv_noncontig_other,
+            mm_broadcast_overlap,
+        ):
+            check_overlap(case, expect_warning=True)
+
+        @jit
+        def iter_mm(a, b, n):
+            for _ in range(n):
+                np.dot(a, b, out=a)
+            return a
+
+        @jit
+        def iter_mv(a, b, n):
+            for _ in range(n):
+                np.dot(a, b, out=b)
+            return b
+
+        with self.assertNoNRTLeak():
+            a_init = self.sample_matrix(3, 3, dtype) * 0.5
+            b_mat = self.sample_matrix(3, 3, dtype) * 0.5
+            a_exp, b_exp = align(a_init.copy()), align(b_mat.copy())
+            a_got, b_got = align(a_init.copy()), align(b_mat.copy())
+            self.assertIs(iter_mm.py_func(a_exp, b_exp, 5), a_exp)
+            self.assertIs(iter_mm(a_got, b_got, 5), a_got)
+            self.assertPreciseEqual(a_got, a_exp, ignore_sign_on_zero=True)
+            self.assertPreciseEqual(b_got, b_exp, ignore_sign_on_zero=True)
+
+            v_init = self.sample_vector(3, dtype)
+            m_exp, v_exp = align(b_mat.copy()), align(v_init.copy())
+            m_got, v_got = align(b_mat.copy()), align(v_init.copy())
+            self.assertIs(iter_mv.py_func(m_exp, v_exp, 5), v_exp)
+            self.assertIs(iter_mv(m_got, v_got, 5), v_got)
+            self.assertPreciseEqual(v_got, v_exp, ignore_sign_on_zero=True)
+            self.assertPreciseEqual(m_got, m_exp, ignore_sign_on_zero=True)
+
 
 # Implementation definitions for the purpose of jitting.
 
