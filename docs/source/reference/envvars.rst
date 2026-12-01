@@ -371,11 +371,13 @@ Compilation options
    it. A discovered library may be rejected if it lacks required symbols.
    Symbol availability alone does not establish ABI compatibility.
 
-   An unrecognized value will raise ``ValueError``. An explicit library that is
-   unsupported, cannot be found, or cannot be loaded raises ``RuntimeError``.
+   Numba resolves the library only for compilations that opt in with
+   ``enable_veclib=True``. An unrecognized value raises ``ValueError``. An
+   explicit library that is unsupported, cannot be found, or cannot be loaded
+   raises ``RuntimeError``.
 
-   Passing ``enable_veclib=True`` without setting this variable selects ``none``;
-   it does not enable automatic library selection.
+   Important: If this variable is unset, compilations that opt in with
+   ``enable_veclib=True`` use ``auto``.
 
    *Default value:* None
 

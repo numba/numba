@@ -99,9 +99,9 @@ JIT functions
    .. _jit-decorator-veclib:
 
    If true, *enable_veclib* allows LLVM to use the vector math library selected
-   by :envvar:`NUMBA_VECLIB` for compilation. The environment variable
-   must also be set, this option alone does not select a library. The default is
-   false. Please note that this feature is experimental and using vector math libraries 
+   by :envvar:`NUMBA_VECLIB` for compilation. If the environment variable is
+   unset, opting in uses ``auto``. The default for *enable_veclib* is false.
+   Please note that this feature is experimental and using vector math libraries 
    can change the accuracy of results. Also, enabling a library does not guarantee that
    LLVM will vectorize a loop or emit vector math calls.
 

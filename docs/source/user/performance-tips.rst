@@ -208,11 +208,7 @@ Vector math libraries
 ---------------------
 
 Numba can configure LLVM to use a vector math library for a function.
-Choose a library using :envvar:`NUMBA_VECLIB`, for example::
-
-    NUMBA_VECLIB=auto python example.py
-
-Then opt in when compiling the identity example from above::
+Opt in when compiling the identity example from above::
 
     import numpy as np
     from numba import jit
@@ -221,10 +217,24 @@ Then opt in when compiling the identity example from above::
     def ident_veclib(x):
         return np.cos(x) ** 2 + np.sin(x) ** 2
 
-``auto`` selects the first available library supported on the current platform,
-falling back to ``none`` if no library can be loaded. To request a library
-explicitly, set :envvar:`NUMBA_VECLIB` to its name instead. See the environment
-variable reference for current platform support and errors.
+When :envvar:`NUMBA_VECLIB` is unset, opting in uses ``auto``, which tries
+supported libraries for the current platform in order and falls back to
+``none`` if none can be loaded:
+
++----------------+------------------------------------------+
+| Platform       | ``auto`` search order                    |
++================+==========================================+
+| macOS arm64    | ``darwin_libsystem_m``, ``accelerate``   |
++----------------+------------------------------------------+
+| Other          | ``none``                                 |
++----------------+------------------------------------------+
+
+To request or disable a library explicitly, set :envvar:`NUMBA_VECLIB`, for
+example::
+
+    NUMBA_VECLIB=accelerate python example.py
+
+See the environment variable reference for current platform support and errors.
 
 Enabling a library allows LLVM to use its vector math functions where suitable;
 vectorization and vector calls are not guaranteed. Vector math
