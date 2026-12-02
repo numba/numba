@@ -6,6 +6,7 @@ from collections import namedtuple
 from collections.abc import Iterable
 import itertools
 import hashlib
+from weakref import WeakKeyDictionary
 
 from llvmlite import ir
 
@@ -57,8 +58,22 @@ RETCODE_USEREXC = _const_int(FIRST_USEREXC)
 
 class BaseCallConv(object):
 
+    # Target contexts can create a new call-convention object for each access.
+    _exception_handlers = WeakKeyDictionary()
+
     def __init__(self, context):
         self.context = context
+
+    def get_exception_handler(self, builder):
+        """Return the current LLVM exception handler block, if any."""
+        return self._exception_handlers.get(builder)
+
+    def set_exception_handler(self, builder, handler):
+        """Set or clear the exception handler for the block being lowered."""
+        if handler is None:
+            self._exception_handlers.pop(builder, None)
+        else:
+            self._exception_handlers[builder] = handler
 
     def return_optional_value(self, builder, retty, valty, value):
         if valty == types.none:
@@ -453,14 +468,14 @@ class CPUCallConv(BaseCallConv):
 
     def return_user_exc(self, builder, exc, exc_args=None, loc=None,
                         func_name=None):
-        try_info = getattr(builder, '_in_try_block', False)
+        handler = self.get_exception_handler(builder)
         self.set_static_user_exc(builder, exc, exc_args=exc_args,
                                  loc=loc, func_name=func_name)
         self.check_try_status(builder)
-        if try_info:
+        if handler is not None:
             # This is a hack for old-style impl.
             # We will branch directly to the exception handler.
-            builder.branch(try_info['target'])
+            builder.branch(handler)
         else:
             # Return from the current function
             self._return_errcode_raw(builder, RETCODE_USEREXC)

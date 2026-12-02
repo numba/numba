@@ -1792,7 +1792,7 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
             for var in to_cleanup:
                 lowerer.delvar(var.name)
 
-    returning = not getattr(builder, '_in_try_block', False)
+    returning = context.call_conv.get_exception_handler(builder) is None
 
     count = _emit_get_num_threads(context, builder)
     with cgutils.if_unlikely(builder, builder.icmp_signed('<=', count,
