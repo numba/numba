@@ -217,8 +217,7 @@ class CPUContext(BaseContext):
         return dictobject.build_map(self, builder, dict_type, item_types, items)
 
     def post_lowering(self, mod, library):
-        if self.veclib is not None:
-            library._vector_library = self.veclib
+        library.vector_library = self.veclib
         if self.fastmath:
             fastmathpass.rewrite_module(mod, self.fastmath)
 
@@ -348,9 +347,6 @@ class CPUTargetOptions(_options_mixin, TargetOptions):
                 # Opting in without an environment setting uses auto selection.
                 requested = 'auto'
             flags.veclib, _ = vector_library.resolve(requested)
-        elif flags.is_set('enable_veclib'):
-            # An explicit opt-out overrides any vector library in the context.
-            flags.veclib = 'none'
         if not flags.is_set("enable_pyobject"):
             flags.enable_pyobject = True
 

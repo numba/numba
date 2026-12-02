@@ -174,7 +174,7 @@ class TestNumbaOptLevel(TestCase):
                     'slp_vectorize': False,
                     'opt': 3,
                     'cost': 'cheap',
-                    'vector_library': None}
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 'max')
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': '3'})
@@ -184,7 +184,7 @@ class TestNumbaOptLevel(TestCase):
                     'slp_vectorize': False,
                     'opt': 0,
                     'cost': 'cheap',
-                    'vector_library': None}
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': '0'})
@@ -194,7 +194,7 @@ class TestNumbaOptLevel(TestCase):
                     'slp_vectorize': False,
                     'opt': 0,
                     'cost': 'cheap',
-                    'vector_library': None}
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 0, 0)
 
     @TestCase.run_test_in_subprocess()
@@ -205,7 +205,7 @@ class TestNumbaOptLevel(TestCase):
                     'slp_vectorize': False,
                     'opt': 0,
                     'cost': 'cheap',
-                    'vector_library': None}
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': 'invalid'})
@@ -215,7 +215,7 @@ class TestNumbaOptLevel(TestCase):
                     'slp_vectorize': False,
                     'opt': 0,
                     'cost': 'cheap',
-                    'vector_library': None}
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
 
 
@@ -272,12 +272,15 @@ class TestVectorLibrary(TestCase):
         with override_env_config('NUMBA_VECLIB', 'auto'):
             self.assertEqual(config.VECLIB, 'auto')
 
-        # 'none' disables vector math libraries: no OS library is searched for
-        # or loaded into LLVM, and resolve() should return ('none', None).
-        self.assertEqual(vector_library.resolve('none'), ('none', None))
+        # 'NoLibrary' disables vector math libraries: no OS library is searched
+        # for or loaded into LLVM, and resolve() returns ('NoLibrary', None).
+        self.assertEqual(
+            vector_library.resolve(vector_library.NO_LIBRARY),
+            (vector_library.NO_LIBRARY, None),
+        )
 
         # Non-string or unrecognized NUMBA_VECLIB names fail with ValueError.
-        for bad in (None, 123, 'invalid'):
+        for bad in (None, 123, 'invalid', 'none'):
             with self.assertRaisesRegex(ValueError,
                                         "Invalid NUMBA_VECLIB value"):
                 vector_library.resolve(bad)
@@ -304,10 +307,13 @@ class TestVectorLibrary(TestCase):
             return object() if path == '/mock/bad.so' else mock.MagicMock()
 
         # On an OS/CPU with no supported vector libraries, 'auto' gracefully
-        # falls back to ('none', None), whereas asking for a specific library
-        # raises RuntimeError because the user explicitly requested it.
+        # falls back to ('NoLibrary', None), whereas asking for a specific
+        # library raises RuntimeError because the user explicitly requested it.
         with mock.patch.object(vector_library, '_candidates', return_value=()):
-            self.assertEqual(vector_library.resolve('auto'), ('none', None))
+            self.assertEqual(
+                vector_library.resolve('auto'),
+                (vector_library.NO_LIBRARY, None),
+            )
             with self.assertRaises(RuntimeError):
                 vector_library.resolve(valid)
 

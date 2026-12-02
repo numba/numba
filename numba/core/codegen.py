@@ -12,6 +12,7 @@ import llvmlite.ir as llvmir
 from abc import abstractmethod, ABCMeta
 from numba.core import utils, config, cgutils
 from numba.core.llvm_bindings import create_pass_builder
+from numba.core.vector_library import NO_LIBRARY
 from numba.core.runtime.nrtopt import remove_redundant_nrt_refct
 from numba.core.runtime import rtsys
 from numba.core.compiler_lock import require_global_compiler_lock
@@ -655,7 +656,16 @@ class CPUCodeLibrary(CodeLibrary):
             str(self._codegen._create_empty_module(self.name)))
         self._final_module.name = cgutils.normalize_ir_text(self.name)
         self._shared_module = None
-        self._vector_library = None
+        self._vector_library = NO_LIBRARY
+
+    @property
+    def vector_library(self):
+        return self._vector_library
+
+    @vector_library.setter
+    def vector_library(self, value):
+        self._raise_if_finalized()
+        self._vector_library = value
 
     def _optimize_functions(self, ll_module):
         """
@@ -766,7 +776,7 @@ class CPUCodeLibrary(CodeLibrary):
             dump("FUNCTION OPTIMIZED DUMP %s" % self.name,
                  self.get_llvm_str(), 'llvm')
 
-        if self._vector_library not in (None, 'none'):
+        if self._vector_library != NO_LIBRARY:
             self._uses_vector_library = True
 
         # Link libraries for shared code

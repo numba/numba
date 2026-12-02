@@ -12,6 +12,8 @@ import sys
 from llvmlite import binding as llvm
 
 
+NO_LIBRARY = 'NoLibrary'
+
 # Map vector library names to spellings used for library discovery.
 _LIBRARIES = {
     'darwin_libsystem_m': 'System',
@@ -22,8 +24,8 @@ _LIBRARIES = {
 
 # Map platform and architecture pairs to compatible vector math libraries. For
 # 'auto', libraries are tried in order until one of them loads. Otherwise,
-# 'none' is selected. Explicitly requested libraries must also be listed here
-# for the current platform.
+# NO_LIBRARY is selected. Explicitly requested libraries must also be listed
+# here for the current platform.
 _PLATFORM_VECTOR_LIBRARIES = {
     ('darwin', 'arm64'): ('darwin_libsystem_m', 'accelerate'),
     # TODO: add support for other supported platform libraries and test.
@@ -84,16 +86,16 @@ def _load(vector_library):
 
 
 def resolve(requested='auto'):
-    """Resolve a vector library and return its LLVM name and runtime path."""
-    choices = ('auto', 'none', *_LIBRARIES)
+    """Resolve a vector library and return its name and runtime path."""
+    choices = ('auto', NO_LIBRARY, *_LIBRARIES)
     if not isinstance(requested, str) or requested not in choices:
-        available = ('auto', 'none', *_candidates())
+        available = ('auto', NO_LIBRARY, *_candidates())
         raise ValueError(
             f"Invalid NUMBA_VECLIB value {requested!r}; "
             f"expected one of {available}"
         )
-    if requested == 'none':
-        return ('none', None)
+    if requested == NO_LIBRARY:
+        return (NO_LIBRARY, None)
     candidates = _candidates()
     if requested != 'auto' and requested not in candidates:
         raise RuntimeError(
@@ -108,4 +110,4 @@ def resolve(requested='auto'):
                 continue
             raise
         return vector_library, runtime
-    return ('none', None)
+    return (NO_LIBRARY, None)

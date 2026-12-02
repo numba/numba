@@ -1534,7 +1534,8 @@ class TestVeclibCaching(TestCase):
 
         with override_config('CACHE_DIR', cache_dir):
             with mock.patch.object(vector_library, 'resolve',
-                                   return_value=('none', None)):
+                                   return_value=(vector_library.NO_LIBRARY,
+                                                 None)):
                 with self.assertWarnsRegex(NumbaWarning, msg):
                     disp = jit(cache=True, enable_veclib=True)(add_one)
                 self.assertIsInstance(disp._cache, NullCache)
@@ -1583,7 +1584,8 @@ class TestVeclibCaching(TestCase):
 
         with override_config('CACHE_DIR', cache_dir):
             with mock.patch.object(vector_library, 'resolve',
-                                   return_value=('none', None)):
+                                   return_value=(vector_library.NO_LIBRARY,
+                                                 None)):
                 with warnings.catch_warnings():
                     warnings.simplefilter('error', NumbaWarning)
                     cached = jit(cache=True)(caller)
