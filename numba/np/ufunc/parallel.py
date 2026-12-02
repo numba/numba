@@ -108,7 +108,10 @@ def build_gufunc_kernel(library, ctx, info, sig, inner_ndim, is_parfors=False):
                                        intp_ptr_t, byte_ptr_t])
     wrapperlib = ctx.codegen().create_library('parallelgufuncwrapper')
     mod = wrapperlib.create_ir_module('parallel.gufunc.wrapper')
-    kernel_name = ".kernel." + info.name
+    if ctx.aot_mode:
+        kernel_name = ".kernel." + info.name
+    else:
+        kernel_name = ".kernel.{}_{}".format(id(info.env), info.name)
     lfunc = ir.Function(mod, fnty, name=kernel_name)
 
     bb_entry = lfunc.append_basic_block('')

@@ -1305,7 +1305,11 @@ def _create_gufunc_for_parfor_body(
             " ",
             type(parfor_params))
 
-    gufunc_name = f"__numba_parfor_gufunc_{parfor.id}_"
+    if targetctx.aot_mode:
+        gufunc_name = f"__numba_parfor_gufunc_{parfor.id}_"
+    else:
+        gufunc_name = "__numba_parfor_gufunc_%s" % (
+            hex(hash(parfor)).replace("-", "_"))
     if config.DEBUG_ARRAY_OPT:
         # print("sched_func_name ", type(sched_func_name), " ", sched_func_name)
         print("gufunc_name ", type(gufunc_name), " ", gufunc_name)
