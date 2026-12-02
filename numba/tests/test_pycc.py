@@ -386,6 +386,94 @@ class TestCC(BasePYCCTest):
                     [sys.executable, '-c', runtime_script, backend],
                     env=env, cwd=output_dir, timeout=60)
 
+        if backend == 'tbb' and sys.platform.startswith('linux'):
+            self.check_tbb_fork_state(env)
+
+    def check_tbb_fork_state(self, env):
+        script = textwrap.dedent("""\
+            import importlib.util
+            import os
+            import sys
+            from concurrent.futures import ThreadPoolExecutor
+            from pathlib import Path
+            import numpy as np
+
+            order, first, second = sys.argv[1:]
+            a = np.arange(64)
+            functions = []
+
+            def load_extension(directory):
+                path = next(Path(directory).glob('pycc_parallel_test*.so'))
+                spec = importlib.util.spec_from_file_location(
+                    'pycc_parallel_test', path)
+                lib = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(lib)
+                return lib.sum_array
+
+            def load_jit():
+                from numba import jit, prange
+
+                @jit(parallel=True)
+                def sum_array(a, start):
+                    total = 0
+                    for i in prange(start, a.size):
+                        total += a[i]
+                    return total
+
+                assert sum_array(a, 0) == a.sum()
+                return sum_array
+
+            if order == 'jit-first':
+                functions.append(load_jit())
+                sys.__dict__.pop('_numba_tbb_fork_state_v1', None)
+            functions.append(load_extension(first))
+            sys.__dict__.pop('_numba_tbb_fork_state_v1', None)
+            if order == 'aot-first':
+                functions.append(load_jit())
+            functions.append(load_extension(second))
+
+            for func in functions:
+                assert func(a, 0) == a.sum()
+
+            def check_fork(unsafe):
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        for func in functions:
+                            if unsafe:
+                                try:
+                                    func(a, 0)
+                                except RuntimeError as exc:
+                                    assert 'TBB' in str(exc)
+                                else:
+                                    raise AssertionError('TBB ran after unsafe fork')
+                            else:
+                                assert func(a, 0) == a.sum()
+                    except BaseException:
+                        import traceback
+                        traceback.print_exc()
+                        os._exit(1)
+                    os._exit(0)
+                assert os.waitpid(pid, 0)[1] == 0
+
+            check_fork(False)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(check_fork, True).result()
+            for func in functions:
+                assert func(a, 0) == a.sum()
+            """)
+        orders = ['aot-only']
+        if importlib.util.find_spec('numba.np.ufunc.tbbpool') is not None:
+            orders.extend(['jit-first', 'aot-first'])
+        for order in orders:
+            with self.subTest(order=order):
+                subprocess.check_call(
+                    [sys.executable, '-c', script, order,
+                     os.path.join(self.tmpdir, 'direct'),
+                     os.path.join(self.tmpdir, 'setuptools')],
+                    env=dict(env, NUMBA_THREADING_LAYER='tbb'),
+                    cwd=self.tmpdir, timeout=60)
+
     def test_compile_for_cpu(self):
         # Compiling for the host CPU should always succeed
         self.check_compile_for_cpu(ll.get_host_cpu_name())

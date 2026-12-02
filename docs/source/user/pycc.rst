@@ -146,8 +146,10 @@ The extension's runtime also handles calls to parallel helpers compiled by
 Numba during the build. Mark at least one export with ``parallel=True`` when
 the extension calls those helpers or uses the threading APIs.
 
-The oneTBB JIT backend and oneTBB extensions share the fork lifecycle within
-a Python interpreter. Forking from the thread that initialized oneTBB works
+On POSIX, the oneTBB JIT backend and oneTBB extensions using the same runtime
+share one scheduler handle and one set of fork handlers through the main
+Python interpreter. A second attached handle can prevent oneTBB from shutting
+down before a fork. Forking from the thread that initialized oneTBB works
 when its worker threads can be stopped before the fork. OpenMP extensions
 reject parallel calls in children that inherit an initialized extension.
 Use ``spawn`` with OpenMP extensions and for portable multiprocessing with

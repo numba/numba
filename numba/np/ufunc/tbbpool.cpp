@@ -17,6 +17,11 @@ Implement parallel vectorize workqueue on top of Intel TBB.
 #include <string.h>
 #include <stdio.h>
 #include <thread>
+#ifndef _WIN32
+#include <mutex>
+#include <pthread.h>
+#include "../../pythoncapi_compat.h"
+#endif
 #include "workqueue.h"
 
 #include "parallel_runtime.h"
@@ -186,6 +191,8 @@ struct ForkState {
     tbb::task_scheduler_handle handle;
     std::thread::id owner;
     bool unsafe_child = false;
+    std::once_flag registration;
+    bool registered = false;
 };
 
 static ForkState local_fork_state;
@@ -195,10 +202,10 @@ static thread_local bool fork_is_safe;
 static void prepare_fork(void)
 {
     fork_is_safe = false;
-    if (local_fork_state.unsafe_child) {
+    if (fork_state->unsafe_child) {
         return;
     }
-    if (std::this_thread::get_id() != local_fork_state.owner) {
+    if (std::this_thread::get_id() != fork_state->owner) {
         fprintf(stderr, "Numba: Attempted to fork from a non-main thread, "
                         "the TBB library may be in an invalid state in the "
                         "child process.\n");
@@ -206,51 +213,79 @@ static void prepare_fork(void)
     }
 
     try {
-        if (!local_fork_state.handle) {
-            local_fork_state.handle = tbb::attach();
+        if (!fork_state->handle) {
+            fork_state->handle = tbb::attach();
         }
-        fork_is_safe = tbb::finalize(local_fork_state.handle, std::nothrow);
+        fork_is_safe = tbb::finalize(fork_state->handle, std::nothrow);
     } catch (...) {
         fork_is_safe = false;
     }
     if (!fork_is_safe) {
-        local_fork_state.handle.release();
+        fork_state->handle.release();
         fprintf(stderr, "Numba: Unable to shut down TBB before fork().\n");
     }
 }
 
 static void resume_child(void)
 {
-    local_fork_state.unsafe_child = !fork_is_safe;
+    fork_state->unsafe_child = !fork_is_safe;
 }
 
 static int init_fork_state(void)
 {
-    // JIT and all AOT extensions using the same TBB runtime share one handle.
-    const char *key = "_numba_tbb_fork_state_v1";
-    PyObject *state = PySys_GetObject(key);
-    if (state != NULL) {
-        fork_state = static_cast<ForkState *>(PyCapsule_GetPointer(state, key));
-        return fork_state == nullptr ? -1 : 0;
-    }
-
-    local_fork_state.handle = tbb::attach();
-    local_fork_state.owner = std::this_thread::get_id();
-    state = PyCapsule_New(&local_fork_state, key, NULL);
-    if (state == NULL) {
+    // Use the main interpreter's private registry, which survives changes
+    // to sys and module imports. All copies of this backend share one handle:
+    // a second attached handle would prevent the first fork handler from
+    // finalizing TBB. The registry entry must outlive the atfork handlers.
+    const char *name = "_numba_tbb_fork_state_v2";
+    PyObject *registry = PyInterpreterState_GetDict(PyInterpreterState_Main());
+    if (registry == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "Could not access TBB fork registry");
         return -1;
     }
-    int result = PySys_SetObject(key, state);
-    Py_DECREF(state);
+    PyObject *key = PyUnicode_FromString(name);
+    if (key == NULL) {
+        return -1;
+    }
+    ForkState *candidate = fork_state ? fork_state : &local_fork_state;
+    PyObject *capsule = PyCapsule_New(candidate, name, NULL);
+    if (capsule == NULL) {
+        Py_DECREF(key);
+        return -1;
+    }
+    PyObject *state;
+    int result = PyDict_SetDefaultRef(registry, key, capsule, &state);
+    Py_DECREF(key);
+    Py_DECREF(capsule);
     if (result < 0) {
         return -1;
     }
-    if (pthread_atfork(prepare_fork, NULL, resume_child) != 0) {
-        PySys_SetObject(key, NULL);
+    auto *shared = static_cast<ForkState *>(PyCapsule_GetPointer(state, name));
+    Py_DECREF(state);
+    if (shared == nullptr) {
+        return -1;
+    }
+    if (fork_state == nullptr) {
+        fork_state = shared;
+    } else if (fork_state != shared) {
+        PyErr_SetString(PyExc_RuntimeError, "TBB fork registry was replaced");
+        return -1;
+    }
+
+    // Register from exactly one copy of the backend; its callbacks use the
+    // same shared state as every dispatch, regardless of who published it.
+    std::call_once(shared->registration, [shared] {
+        shared->handle = tbb::attach();
+        shared->owner = std::this_thread::get_id();
+        shared->registered = pthread_atfork(prepare_fork, NULL, resume_child) == 0;
+        if (!shared->registered) {
+            shared->handle.release();
+        }
+    });
+    if (!shared->registered) {
         PyErr_SetString(PyExc_RuntimeError, "Could not install TBB fork handlers");
         return -1;
     }
-    fork_state = &local_fork_state;
     return 0;
 }
 #endif
