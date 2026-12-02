@@ -535,11 +535,17 @@ class CodeLibrary(metaclass=ABCMeta):
         self._dynamic_globals = []
 
         self._reload_init = set()
+        self._uses_vector_library = False
 
     @property
     def has_dynamic_globals(self):
         self._ensure_finalized()
         return len(self._dynamic_globals) > 0
+
+    @property
+    def uses_vector_library(self):
+        self._ensure_finalized()
+        return self._uses_vector_library
 
     @property
     def recorded_timings(self):
@@ -760,12 +766,17 @@ class CPUCodeLibrary(CodeLibrary):
             dump("FUNCTION OPTIMIZED DUMP %s" % self.name,
                  self.get_llvm_str(), 'llvm')
 
+        if self._vector_library not in (None, 'none'):
+            self._uses_vector_library = True
+
         # Link libraries for shared code
         seen = set()
         for library in self._linking_libraries:
             if library not in seen:
                 # Parent inherits reload_init
                 self._reload_init.update(library._reload_init)
+                if library.uses_vector_library:
+                    self._uses_vector_library = True
                 seen.add(library)
                 self._final_module.link_in(
                     library._get_module_for_linking(), preserve=True,

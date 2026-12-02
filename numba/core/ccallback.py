@@ -7,7 +7,8 @@ import ctypes
 from functools import cached_property
 
 from numba.core import compiler, registry
-from numba.core.caching import NullCache, FunctionCache
+from numba.core.caching import (NullCache, FunctionCache,
+                                warn_cannot_cache_vector_library)
 from numba.core.dispatcher import _FunctionCompiler
 from numba.core.typing import signature
 from numba.core.typing.ctypes_utils import to_ctypes
@@ -57,6 +58,9 @@ class CFunc(object):
         self._cache_hits = 0
 
     def enable_caching(self):
+        if self._compiler.targetoptions.get('enable_veclib'):
+            warn_cannot_cache_vector_library(self._pyfunc)
+            return
         self._cache = FunctionCache(self._pyfunc)
 
     @global_compiler_lock
