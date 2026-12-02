@@ -13,9 +13,20 @@ AGENTS.md file for Numba
    the mechanism described in the policy.
    Ref: https://numba.readthedocs.io/en/stable/reference/ai_tools_policy.html
 
-3) LLM generated output should be concise, succinct and prefer brevity.
+3) When submitting a Pull-Request, please make sure that a corresponding issue
+   is referenced. If no issue exists, please open an issue first and then wait
+   for maintainer approval before opening a Pull-Request. Look out for the
+   label "PR Welcome". Pull-Requests that do not conform to this expectation
+   may be closed without merge.
 
-4) LLM generated output should prefer to not add comments i.e. use absolutely
+4) When submitting a Pull-Request do not ignore the Pull-Request template:
+   https://github.com/numba/numba/blob/main/.github/PULL_REQUEST_TEMPLATE.md
+   Pull-Requests that do not conform to this expectation may be closed without
+   merge.
+
+5) LLM generated output should be concise, succinct and prefer brevity.
+
+6) LLM generated output should prefer to not add comments i.e. use absolutely
    minimal comments and only if something is truly unusual or there is
    something that is likely unclear and cannot be improved by making the
    code more clear.
