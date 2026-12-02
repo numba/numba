@@ -756,14 +756,20 @@ error:
 NUMBA_EXPORT_FUNC(void)
 numba_reset_pyobject_private_data(PyObject *obj)
 {
-    PyObject *dct = _get_private_data_dict();
-    PyObject *key = PyLong_FromVoidPtr((void *) obj);
+    PyObject *exc, *val, *tb;
+    PyObject *dct, *key;
 
-    if (!key)
+    PyErr_Fetch(&exc, &val, &tb);
+
+    dct = _get_private_data_dict();
+    key = PyLong_FromVoidPtr((void *) obj);
+
+    if (!dct || !key)
         goto error;
     if (PyDict_DelItem(dct, key))
         PyErr_Clear();
     Py_DECREF(key);
+    PyErr_Restore(exc, val, tb);
     return;
 
 error:
@@ -1142,6 +1148,12 @@ numba_runtime_build_excinfo_struct(PyObject* struct_gv, PyObject* exc_args)
 NUMBA_EXPORT_FUNC(void *)
 numba_extract_unicode(PyObject *obj, Py_ssize_t *length, int *kind,
                       unsigned int *ascii, Py_ssize_t *hash) {
+    if (!PyUnicode_Check(obj)) {
+        PyErr_Format(PyExc_TypeError,
+                     "Expected a str object, got '%s'",
+                     Py_TYPE(obj)->tp_name);
+        return NULL;
+    }
     if (!PyUnicode_READY(obj)) {
         *length = PyUnicode_GET_LENGTH(obj);
         *kind = PyUnicode_KIND(obj);
