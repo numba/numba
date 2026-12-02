@@ -87,6 +87,8 @@ def _lower_parfor_parallel_std(lowerer, parfor):
     typingctx = lowerer.context.typing_context
     targetctx = lowerer.context
     builder = lowerer.builder
+    if not targetctx.aot_mode:
+        numba.np.ufunc.parallel._launch_threads()
     # We copy the typemap here because for race condition variable we'll
     # update their type to array so they can be updated by the gufunc.
     orig_typemap = lowerer.fndesc.typemap
@@ -1785,6 +1787,7 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
                                         [context.get_constant(types.uintp, i)]))
 
     def release_on_error(returning):
+        # A local exception handler still owns the caller's NRT slots.
         if returning:
             for ty, slot in error_cleanup:
                 lowerer.decref(ty, builder.load(slot))
