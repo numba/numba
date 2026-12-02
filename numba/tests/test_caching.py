@@ -13,11 +13,13 @@ import unittest
 from unittest import mock
 import warnings
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 import llvmlite.binding as ll
 import numpy as np
 
+import numba
 from numba import cfunc, jit, njit
 from numba.core import codegen, vector_library
 from numba.core.caching import (
@@ -354,6 +356,17 @@ class TestCache(DispatcherCacheUsecasesTest):
         # Check the code runs ok from another process
         self.run_in_separate_process()
 
+    def test_numba_version_in_filename(self):
+        # Cache files include the numba version, so that caches produced by
+        # different numba versions coexist side by side.
+        impl = self.import_module().add_usecase._cache._impl
+        disambiguator = impl.locator.get_disambiguator()
+        py_version = '%d%d' % sys.version_info[:2]
+        with patch.object(numba, '__version__', '0.68.0'):
+            name = impl.get_filename_base('mod.func', '')
+        self.assertEqual(name, 'mod.func-%s.py%s.numba0.68.0'
+                         % (disambiguator, py_version))
+
     def test_caching_nrt_pruned(self):
         self.check_pycache(0)
         mod = self.import_module()
@@ -544,6 +557,61 @@ class TestCache(DispatcherCacheUsecasesTest):
         mod = self.import_module()
         f = mod.add_usecase
         self.assertPreciseEqual(f(2, 3), 15)
+
+    def _corrupt_cache_file(self, suffix, data=b""):
+        # Simulate an interrupted or partial write to a cache file.
+        [name] = [fn for fn in self.cache_contents()
+                  if fn.endswith(suffix)]
+        with open(os.path.join(self.cache_dir, name), "wb") as f:
+            f.write(data)
+
+    def test_corrupt_data_file(self):
+        # An empty data file is a miss, not an EOFError (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        self.check_pycache(2)  # 1 index, 1 data
+        self._corrupt_cache_file(".nbc")
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 0, 1)
+        msgs = [str(x.message) for x in w]
+        self.assertTrue(any('is corrupt and will be rebuilt' in m
+                            for m in msgs), msgs)
+
+    def test_corrupt_index_file(self):
+        # A garbage index file is a miss, not an UnpicklingError (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        self.check_pycache(2)  # 1 index, 1 data
+        self._corrupt_cache_file(".nbi", b"not a pickle")
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 0, 1)
+        msgs = [str(x.message) for x in w]
+        self.assertTrue(any('is corrupt and will be rebuilt' in m
+                            for m in msgs), msgs)
+
+    def test_valid_cache_no_warning(self):
+        # A valid cache hit must not emit a corrupt-cache warning (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 1, 0)
+        msgs = [str(x.message) for x in w]
+        self.assertFalse(any('is corrupt' in m for m in msgs), msgs)
 
     def test_same_names(self):
         # Function with the same names should still disambiguate
@@ -788,6 +856,8 @@ def add(x, y):
         zip_path = os.path.join(self.tempdir, zip_filename)
         with zipfile.ZipFile(zip_path, "w") as zf:
             zf.writestr(mod_filename, mod_content)
+            zf.writestr("test_zip_pkg/__init__.py", "")
+            zf.writestr("test_zip_pkg/nested.py", mod_content)
 
         # Add the zip file to sys.path
         sys.path.insert(0, zip_path)
@@ -798,6 +868,8 @@ def add(x, y):
         sys.path.pop(0)
         # Remove the module from sys.modules to clean up
         sys.modules.pop("test_module", None)
+        sys.modules.pop("test_zip_pkg", None)
+        sys.modules.pop("test_zip_pkg.nested", None)
 
     def test_zip_caching(self):
         # (note that `self.import_module()` fails because its checks are
@@ -826,6 +898,19 @@ def add(x, y):
         # Check if the cache was hit
         self.check_hits(test_module.add, 1)
 
+    def test_zip_caching_nested(self):
+        nested = importlib.import_module("test_zip_pkg.nested")
+
+        self.assertEqual(nested.add(2, 3), 5)
+        self.check_hits(nested.add, 0, 1)
+
+        del sys.modules["test_zip_pkg.nested"]
+        importlib.invalidate_caches()
+        nested = importlib.import_module("test_zip_pkg.nested")
+
+        self.assertEqual(nested.add(2, 3), 5)
+        self.check_hits(nested.add, 1)
+
 
 class TestCacheZipLib(DispatcherCacheUsecasesTest):
     """
@@ -843,6 +928,17 @@ class TestCacheZipLib(DispatcherCacheUsecasesTest):
         self.assertEqual(locator._zip_path, str(Path("/path/to/archive.zip")))
         self.assertEqual(locator._internal_path, "module.py")
 
+    def test_zip_locator_nested_internal_path(self):
+
+        def mock_func():
+            pass
+
+        zip_path = str(Path("/path/to/archive.zip/pkg/sub/module.py"))
+
+        locator = ZipCacheLocator.from_function(mock_func, zip_path)
+        self.assertEqual(locator._zip_path, str(Path("/path/to/archive.zip")))
+        self.assertEqual(locator._internal_path, "pkg/sub/module.py")
+
     def test_zip_locator_non_zip_path(self):
 
         def mock_func():
@@ -852,6 +948,95 @@ class TestCacheZipLib(DispatcherCacheUsecasesTest):
 
         locator = ZipCacheLocator.from_function(mock_func, non_zip_path)
         self.assertIsNone(locator)
+
+    @skip_bad_access
+    @unittest.skipIf(os.name == "nt",
+                     "cannot easily make a directory read-only on Windows")
+    def test_zip_readonly_home_fails_at_import(self):
+        # A zip-backed cache=True function used to compile, then raise
+        # PermissionError from makedirs on the first call when the user cache
+        # could not be created. A module on disk fails at import instead.
+        source = (
+            "from numba import njit\n\n"
+            "@njit(cache=True)\n"
+            "def f():\n"
+            "    return 1\n"
+        )
+        tmp = temp_directory("test_zip_readonly_cache")
+        zip_path = os.path.join(tmp, "toy.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("toy.py", source)
+        home = os.path.join(tmp, "home")
+        os.mkdir(home)
+        os.chmod(home, 0o555)
+        env = os.environ.copy()
+        env.pop("NUMBA_CACHE_DIR", None)
+        env.pop("XDG_CACHE_HOME", None)
+        env["HOME"] = home
+        env["PYTHONPATH"] = zip_path
+        try:
+            popen = subprocess.Popen(
+                [sys.executable, "-c", "import toy; print(toy.f())"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            out, err = popen.communicate()
+        finally:
+            os.chmod(home, 0o755)
+        self.assertNotEqual(popen.returncode, 0, msg=out + err)
+        message = (out + err).decode()
+        self.assertNotIn("PermissionError", message)
+        self.assertIn("no locator available", message)
+
+    @skip_bad_access
+    @unittest.skipIf(os.name == "nt",
+                     "cannot easily make a directory read-only on Windows")
+    def test_zip_cache_dir_overrides_readonly_home(self):
+        source = (
+            "from numba import njit\n\n"
+            "@njit(cache=True)\n"
+            "def f():\n"
+            "    return 1\n"
+        )
+        tmp = temp_directory("test_zip_cache_dir")
+        zip_path = os.path.join(tmp, "toy.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("toy.py", source)
+        home = os.path.join(tmp, "home")
+        cache = os.path.join(tmp, "cache")
+        os.mkdir(home)
+        os.mkdir(cache)
+        os.chmod(home, 0o555)
+        env = os.environ.copy()
+        env.pop("XDG_CACHE_HOME", None)
+        env["HOME"] = home
+        env["NUMBA_CACHE_DIR"] = cache
+        env["PYTHONPATH"] = zip_path
+        code = "import toy; print(toy.f())"
+        try:
+            first = subprocess.run(
+                [sys.executable, "-c", code],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            second = subprocess.run(
+                [sys.executable, "-c", code],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+        finally:
+            os.chmod(home, 0o755)
+        self.assertEqual(first.returncode, 0, msg=first.stderr)
+        self.assertEqual(first.stdout.strip(), "1")
+        self.assertEqual(second.returncode, 0, msg=second.stderr)
+        self.assertEqual(second.stdout.strip(), "1")
+        self.assertTrue(
+            os.listdir(cache),
+            msg="expected cache files under NUMBA_CACHE_DIR",
+        )
 
 
 @skip_parfors_unsupported

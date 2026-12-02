@@ -20,7 +20,7 @@ import warnings
 
 from numba.misc.appdirs import AppDirs
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import numba
 from numba.core.errors import NumbaWarning, NumbaDeprecationWarning
@@ -356,17 +356,22 @@ class IPythonCacheLocator(_CacheLocator):
 class ZipCacheLocator(_SourceFileBackedLocatorMixin, _CacheLocator):
     """
     A locator for functions backed by Python modules within a zip archive.
+
+    The cache lives in ``NUMBA_CACHE_DIR`` when that is set, otherwise in the
+    user-wide cache. ``from_function`` returns ``None`` when that directory
+    cannot be created, same as the other locators, so a read-only home fails
+    at import instead of on the first call.
     """
 
     def __init__(self, py_func, py_file):
         self._py_file = py_file
         self._lineno = py_func.__code__.co_firstlineno
         self._zip_path, self._internal_path = self._split_zip_path(py_file)
-        # We use AppDirs at the moment. A more advanced version of this could also allow
-        # a provided `cache_dir`, though that starts to create (cache location x source
-        # type) number of cache classes.
-        appdirs = AppDirs(appname="numba", appauthor=False)
-        cache_dir = appdirs.user_cache_dir
+        if config.CACHE_DIR:
+            cache_dir = config.CACHE_DIR
+        else:
+            appdirs = AppDirs(appname="numba", appauthor=False)
+            cache_dir = appdirs.user_cache_dir
         cache_subpath = self.get_suitable_cache_subpath(py_file)
         self._cache_path = os.path.join(cache_dir, cache_subpath)
 
@@ -376,7 +381,8 @@ class ZipCacheLocator(_SourceFileBackedLocatorMixin, _CacheLocator):
         for i, part in enumerate(path.parts):
             if part.endswith(".zip"):
                 zip_path = str(Path(*path.parts[: i + 1]))
-                internal_path = str(Path(*path.parts[i + 1 :]))
+                # Convert a Windows-style path "mypkg\mod.py" to "mypkg/mod.py"
+                internal_path = PurePosixPath(*path.parts[i + 1 :]).as_posix()
                 return zip_path, internal_path
         raise ValueError("No zip file found in path")
 
@@ -392,7 +398,13 @@ class ZipCacheLocator(_SourceFileBackedLocatorMixin, _CacheLocator):
     def from_function(cls, py_func, py_file):
         if ".zip" not in py_file:
             return None
-        return cls(py_func, py_file)
+        try:
+            self = cls(py_func, py_file)
+            self.ensure_cache_path()
+        except OSError:
+            # Cannot ensure the cache directory exists or is writable
+            return None
+        return self
 
 class CacheImpl(metaclass=ABCMeta):
     """
@@ -464,9 +476,12 @@ class CacheImpl(metaclass=ABCMeta):
         # '<' and '>' can appear in the qualname (e.g. '<locals>') but
         # are forbidden in Windows filenames
         fixed_fullname = fullname.replace('<', '').replace('>', '')
-        fmt = '%s-%s.py%d%d%s'
+        # The numba version is included so that caches produced by different
+        # numba versions can coexist side by side
+        fmt = '%s-%s.py%d%d%s.numba%s'
         return fmt % (fixed_fullname, self.locator.get_disambiguator(),
-                      sys.version_info[0], sys.version_info[1], abiflags)
+                      sys.version_info[0], sys.version_info[1], abiflags,
+                      numba.__version__)
 
     @property
     def filename_base(self):
@@ -606,6 +621,16 @@ class IndexDataCacheFile(object):
         except OSError:
             # File could have been removed while the index still refers it.
             return
+        except (EOFError, pickle.UnpicklingError):
+            # The data file is corrupt or truncated (e.g. an interrupted
+            # write), so treat it as a miss and recompile it.
+            self._warn_corrupt(self._data_path(data_name))
+            return
+
+    def _warn_corrupt(self, path):
+        msg = f"Cache file {path!r} is corrupt and will be rebuilt."
+        warnings.warn(msg, NumbaWarning)
+        _cache_log("[cache] cache file %r is corrupt; rebuilding", path)
 
     def _load_index(self):
         """
@@ -619,11 +644,20 @@ class IndexDataCacheFile(object):
         except FileNotFoundError:
             # Index doesn't exist yet?
             return {}
+        except (EOFError, pickle.UnpicklingError):
+            # Index is corrupt or truncated, so rebuild the cache.
+            self._warn_corrupt(self._index_path)
+            return {}
         if version != self._version:
             # This is another version.  Avoid trying to unpickling the
             # rest of the stream, as that may fail.
             return {}
-        stamp, overloads = pickle.loads(data)
+        try:
+            stamp, overloads = pickle.loads(data)
+        except (EOFError, pickle.UnpicklingError):
+            # Index is corrupt or truncated, so rebuild the cache.
+            self._warn_corrupt(self._index_path)
+            return {}
         _cache_log("[cache] index loaded from %r", self._index_path)
         if stamp != self._source_stamp:
             # Cache is not fresh.  Stale data files will be eventually
@@ -690,17 +724,19 @@ class Cache(_Cache):
     A per-function compilation cache.  The cache saves data in separate
     data files and maintains information in an index file.
 
-    There is one index file per function and Python version
-    ("function_name-<lineno>.pyXY.nbi") which contains a mapping of
+    There is one index file per function, Python version and Numba version
+    ("function_name-<lineno>.pyXY.numbaV.nbi") which contains a mapping of
     signatures and architectures to data files.
     It is prefixed by a versioning key and a timestamp of the Python source
     file containing the function.
 
-    There is one data file ("function_name-<lineno>.pyXY.<number>.nbc")
-    per function, function signature, target architecture and Python version.
+    There is one data file ("function_name-<lineno>.pyXY.numbaV.<number>.nbc")
+    per function, function signature, target architecture, Python version and
+    Numba version.
 
     Separate index and data files per Python version avoid pickle
-    compatibility problems.
+    compatibility problems. Separate files per Numba version allow caches
+    produced by different Numba versions to coexist.
 
     Note:
     This contains the driver logic only.  The core logic is provided
@@ -841,6 +877,13 @@ def make_library_cache(prefix):
         feature for the specified python function.
         """
         _impl_class = CustomCodeLibraryCacheImpl
+
+        def __init__(self, py_func, kernel_symbol):
+            super().__init__(py_func)
+            self._kernel_symbol = kernel_symbol
+
+        def _index_key(self, sig, codegen):
+            return super()._index_key(sig, codegen) + (self._kernel_symbol,)
 
     return LibraryCache
 
