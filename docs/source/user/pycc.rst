@@ -95,8 +95,8 @@ operate on double-precision floats (``f8``)::
    1.9993959999999997
 
 
-Parallel compilation
---------------------
+Compilation of parallel code
+----------------------------
 
 Pass ``parallel=True`` to ``cc.export()`` to enable the parallel compiler
 passes for that export. For example::
@@ -126,17 +126,14 @@ passes for that export. For example::
   the runtime SDK prefix if needed. On macOS, provide LLVM's ``libomp``
   headers and library.
 
+.. note:: The ``workqueue`` backend is not currently supported for AOT compilation.
+
 The selected shared library must also be visible to the runtime loader.
 These requirements apply to both ``cc.compile()`` and
 ``cc.distutils_extension()``.
 
 Set ``NUMBA_NUM_THREADS`` before importing the compiled extension to set
 the maximum thread mask. The default comes from the selected backend.
-Exports and native helpers can use Numba's thread and chunk-size APIs. To change those
-settings from Python without importing Numba at runtime, export a function
-that calls the setters. Thread masks and chunk sizes are local to the calling
-thread and extension. A positive chunk size lets either backend distribute
-smaller chunks for uneven workloads.
 
 OpenMP uses the same initialization for nested parallel regions as JIT.
 A separately compiled parallel helper can form its own team inside an outer
@@ -146,14 +143,15 @@ The extension's runtime also handles calls to parallel helpers compiled by
 Numba during the build. Mark at least one export with ``parallel=True`` when
 the extension calls those helpers or uses the threading APIs.
 
-On POSIX, the oneTBB JIT backend and oneTBB extensions using the same runtime
-share one scheduler handle and one set of fork handlers through the main
-Python interpreter. A second attached handle can prevent oneTBB from shutting
-down before a fork. Forking from the thread that initialized oneTBB works
-when its worker threads can be stopped before the fork. OpenMP extensions
-reject parallel calls in children that inherit an initialized extension.
-Use ``spawn`` with OpenMP extensions and for portable multiprocessing with
-other oneTBB clients.
+.. note:: On POSIX, the oneTBB JIT backend and oneTBB extensions using the same runtime
+          share one scheduler handle and one set of fork handlers through the main
+          Python interpreter. A second attached handle can prevent oneTBB from shutting
+          down before a fork. Forking from the thread that initialized oneTBB works
+          when its worker threads can be stopped before the fork.
+
+.. note:: On POSIX, OpenMP extensions reject parallel calls in children that inherit an initialized extension.
+          Use ``spawn`` with OpenMP extensions and for portable multiprocessing with
+          other oneTBB clients.
 
 
 Distutils integration

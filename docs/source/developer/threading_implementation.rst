@@ -197,6 +197,34 @@ backend's native entry points. Ahead-of-time compilation links them into the
 generated extension. Both use ``numba_parallel_get_num_threads`` to read the
 calling thread's mask and pass it through scheduling and dispatch.
 
+The general pattern for querying and validating the thread mask in code
+generation is
+
+.. code:: python
+
+   from numba.np.ufunc.parallel import _emit_get_num_threads
+
+   count = _emit_get_num_threads(context, builder)
+   with cgutils.if_unlikely(builder, builder.icmp_signed('<=', count,
+                                                         count.type(0))):
+       release_on_error(returning)
+       context.call_conv.return_user_exc(
+           builder, RuntimeError, ("Invalid number of threads.",))
+
+   num_threads = context.cast(builder, count, types.int32, types.uintp)
+
+Here ``release_on_error`` and ``returning`` are the error-cleanup helper and
+exception-handler state from ``call_parallel_gufunc``. The guard protects
+against incorrect behavior if the thread masking logic contains a bug, before
+the count is converted to an unsigned value for scheduling.
+
+The ``num_threads`` variable should be passed to the appropriate scheduling
+or dispatch function. If it is used for other purposes, the thread masking
+and backend-specific considerations described above should be taken into
+account. In particular, the mask is a requested thread count and the TBB
+backend may use fewer threads. Prefer to keep backend-specific logic in the
+threading backends themselves.
+
 The common dispatcher releases the GIL around native work and transfers the
 first reported worker error back to the caller. See
 ``numba/parfors/parfor_lowering.py`` for the scheduling and dispatch calls.
