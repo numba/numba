@@ -547,7 +547,9 @@ class TestUFuncs(BasicUFuncTest, TestCase):
         for z in values:
             expected = np.tanh(z)
             got = tanh_func(z)
-            np.testing.assert_equal(got, expected)
+            np.testing.assert_equal(
+                got, expected, err_msg=f"Input: {z!r}"
+            )
             if expected.imag == 0:
                 self.assertEqual(
                     np.signbit(got.imag),
