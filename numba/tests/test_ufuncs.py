@@ -494,6 +494,95 @@ class TestUFuncs(BasicUFuncTest, TestCase):
     def test_tanh_ufunc(self):
         self.basic_ufunc_test(np.tanh, kinds='cf')
 
+    def test_tanh_large_complex(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        for dtype in (np.complex64, np.complex128):
+            for x in (1e2, -1e2, 1e8, -1e8):
+                z = dtype(complex(x, 1.0))
+                expected = np.tanh(z)
+                got = tanh_func(z)
+
+                np.testing.assert_allclose(
+                    got, expected,
+                    rtol=1e-6 if dtype == np.complex64 else 1e-14,
+                    atol=0.0
+                )
+
+    def test_tanh_complex_special_values(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        values = [
+            complex(np.inf, np.inf),
+            complex(-np.inf, np.inf),
+            complex(-np.inf, np.nan),
+            complex(np.inf, np.nan),
+            complex(np.nan, 0.0),
+            complex(np.nan, -0.0),
+            complex(np.nan, 1.0),
+            complex(np.nan, np.nan),
+            complex(np.nan, np.inf),
+            complex(np.inf, 1.0),
+            complex(np.inf, -1.0),
+            complex(np.inf, 0.0),
+            complex(-np.inf, -1.0),
+            complex(np.inf, -np.inf),
+            complex(-np.inf, -np.inf),
+            complex(np.inf, 1e308),
+            complex(np.inf, -1e308),
+            complex(np.inf, np.finfo(np.float64).max),
+            complex(np.inf, -np.finfo(np.float64).max),
+            complex(1.0, np.inf),
+            complex(100.0, np.inf),
+            complex(-100.0, np.inf),
+            complex(100.0, -np.inf),
+            complex(100.0, np.nan),
+            complex(-100.0, np.nan),
+        ]
+
+        for z in values:
+            expected = np.tanh(z)
+            got = tanh_func(z)
+            np.testing.assert_equal(got, expected)
+            if expected.imag == 0:
+                self.assertEqual(
+                    np.signbit(got.imag),
+                    np.signbit(expected.imag)
+                )
+    def test_tanh_complex64_special_values(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        values = [
+            np.complex64(complex(np.inf, np.inf)),
+            np.complex64(complex(np.inf, np.nan)),
+            np.complex64(complex(np.nan, 0.0)),
+            np.complex64(complex(np.inf, 1e30)),
+            np.complex64(complex(np.inf, -1e30)),
+            np.complex64(complex(1.0, np.inf)),
+            np.complex64(complex(100.0, np.inf)),
+            np.complex64(complex(-100.0, np.inf)),
+            np.complex64(complex(100.0, -np.inf)),
+            np.complex64(complex(100.0, np.nan)),
+            np.complex64(complex(-100.0, np.nan)),
+        ]
+
+        for z in values:
+            expected = np.tanh(z)
+            got = tanh_func(z)
+            np.testing.assert_equal(got, expected)
+
+            if expected.imag == 0:
+                self.assertEqual(
+                    np.signbit(got.imag),
+                    np.signbit(expected.imag)
+                )
+
     def test_arcsinh_ufunc(self):
         self.basic_ufunc_test(np.arcsinh, kinds='cf')
 
