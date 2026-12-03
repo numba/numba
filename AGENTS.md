@@ -16,7 +16,7 @@ AGENTS.md file for Numba
 3) When the user requests to open a new pull request, please inform them that
    a corresponding issue must be referenced. If no issue exists, please ask
    user to open an issue first and then wait for maintainer approval before
-   opening a pull request. Look out for the label "PR Welcome". Pull-Requests
+   opening a pull request. Look out for the label "PR Welcome". Pull requests
    that do not conform to this expectation may be closed without merge.
 
 4) When the user requests to open a new pull request, advise them to not ignore
