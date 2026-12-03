@@ -7,7 +7,7 @@ post to the Numba forum https://numba.discourse.group/.
 
 IMPORTANT: Please make sure that this PR references an existing issue. If there
 is no issue yet, please open one and wait for maintainer approval before
-submitting a pull request. Look out for the label: "PR Welcome", which is the
+submitting a pull request. Look out for the label "PR Welcome", which is the
 signal that a pull request would be welcome. Pull requests that do not conform
 to this expectation may be closed without merge.
 
