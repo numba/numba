@@ -367,14 +367,14 @@ Compilation options
    The value selects how a library is chosen:
 
    * ``auto`` tries compatible libraries in order and selects the first one
-     that can be loaded. If none can be loaded, it selects ``none``.
-   * ``none`` disables vector library selection through this mechanism.
+     that can be loaded. If none can be loaded, it selects ``NoLibrary``.
+   * ``NoLibrary`` disables vector library selection through this mechanism.
    * A library name explicitly selects that library. Names are case-sensitive
      and must be supported for the current platform and architecture.
 
    Currently, macOS arm64 supports ``darwin_libsystem_m`` and ``accelerate``,
    which ``auto`` tries in that order. On other platforms, ``auto`` selects
-   ``none``.
+   ``NoLibrary``.
 
    Numba checks that a library exports the symbols LLVM may use before selecting
    it. A discovered library may be rejected if it lacks required symbols.

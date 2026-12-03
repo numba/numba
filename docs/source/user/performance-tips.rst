@@ -219,14 +219,14 @@ Opt in when compiling the identity example from above::
 
 When :envvar:`NUMBA_VECLIB` is unset, opting in uses ``auto``, which tries
 supported libraries for the current platform in order and falls back to
-``none`` if none can be loaded:
+``NoLibrary`` if none can be loaded:
 
 +----------------+------------------------------------------+
 | Platform       | ``auto`` search order                    |
 +================+==========================================+
 | macOS arm64    | ``darwin_libsystem_m``, ``accelerate``   |
 +----------------+------------------------------------------+
-| Other          | ``none``                                 |
+| Other          | ``NoLibrary``                            |
 +----------------+------------------------------------------+
 
 To request or disable a library explicitly, set :envvar:`NUMBA_VECLIB`, for
