@@ -13,13 +13,13 @@ AGENTS.md file for Numba
    the mechanism described in the policy.
    Ref: https://numba.readthedocs.io/en/stable/reference/ai_tools_policy.html
 
-3) When user requests to open a new pull request, please inform them that
+3) When the user requests to open a new pull request, please inform them that
    a corresponding issue must be referenced. If no issue exists, please ask
    user to open an issue first and then wait for maintainer approval before
    opening a pull request. Look out for the label "PR Welcome". Pull-Requests
    that do not conform to this expectation may be closed without merge.
 
-4) When user requests to open a new pull request, advise them to not ignore
+4) When the user requests to open a new pull request, advise them to not ignore
    the pull request template:
    https://github.com/numba/numba/blob/main/.github/PULL_REQUEST_TEMPLATE.md
    Pull requests that do not conform to this expectation may be closed without
