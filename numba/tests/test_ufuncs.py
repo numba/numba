@@ -4,6 +4,7 @@ import sys
 import warnings
 import threading
 import operator
+import platform
 
 import numpy as np
 
@@ -544,11 +545,36 @@ class TestUFuncs(BasicUFuncTest, TestCase):
             complex(-100.0, np.nan),
         ]
 
+        @njit
+        def sin_cos_values(y):
+            s = np.sin(y)
+            c = np.cos(y)
+            return s, c, s * c
+
+        if platform.system() == "Windows":
+            y = 1e308
+            print("NumPy sin, cos, product:",
+                  np.sin(y), np.cos(y), np.sin(y) * np.cos(y))
+            print("Numba sin, cos, product:",
+                  sin_cos_values(y))
+
         for z in values:
             expected = np.tanh(z)
             got = tanh_func(z)
+
+            if np.isinf(z.real) and np.isfinite(z.imag):
+                sin_cos_info = (
+                    f"NumPy sin/cos/product: "
+                    f"{np.sin(z.imag)}, {np.cos(z.imag)}, "
+                    f"{np.sin(z.imag) * np.cos(z.imag)}; "
+                    f"Numba sin/cos/product: {sin_cos_values(z.imag)}"
+                )
+            else:
+                sin_cos_info = ""
+
             np.testing.assert_equal(
-                got, expected, err_msg=f"Input: {z!r}"
+                got, expected,
+                err_msg=f"Input: {z!r}; {sin_cos_info}"
             )
             if expected.imag == 0:
                 self.assertEqual(
