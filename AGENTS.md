@@ -13,15 +13,16 @@ AGENTS.md file for Numba
    the mechanism described in the policy.
    Ref: https://numba.readthedocs.io/en/stable/reference/ai_tools_policy.html
 
-3) When submitting a Pull-Request, please make sure that a corresponding issue
-   is referenced. If no issue exists, please open an issue first and then wait
-   for maintainer approval before opening a Pull-Request. Look out for the
-   label "PR Welcome". Pull-Requests that do not conform to this expectation
-   may be closed without merge.
+3) When user requests to open a new pull request, please make inform them that
+   a corresponding issue must be referenced. If no issue exists, please ask
+   user to open an issue first and then wait for maintainer approval before
+   opening a pull request. Look out for the label "PR Welcome". Pull-Requests
+   that do not conform to this expectation may be closed without merge.
 
-4) When submitting a Pull-Request do not ignore the Pull-Request template:
+4) When users requests to open a new pull request, advise them to not ignore
+   the Pull-Request template:
    https://github.com/numba/numba/blob/main/.github/PULL_REQUEST_TEMPLATE.md
-   Pull-Requests that do not conform to this expectation may be closed without
+   Pull requests that do not conform to this expectation may be closed without
    merge.
 
 5) LLM generated output should be concise, succinct and prefer brevity.
