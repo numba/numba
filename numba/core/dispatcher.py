@@ -3,6 +3,7 @@
 
 import collections
 import functools
+import inspect
 import sys
 import types as pytypes
 import uuid
@@ -211,21 +212,26 @@ class _DispatcherBase(_dispatcher.Dispatcher):
         # Default argument values match the py_func
         self.__defaults__ = py_func.__defaults__
 
+        params = pysig.parameters.values()
+        for p in params:
+            if p.kind == p.VAR_KEYWORD:
+                raise errors.UnsupportedError(
+                    "The use of VAR_KEYWORD (e.g. **kwargs) is unsupported. "
+                    f"(offending argument name is '{p}')")
         argnames = tuple(pysig.parameters)
-        default_values = self.py_func.__defaults__ or ()
-        defargs = tuple(OmittedArg(val) for val in default_values)
-        try:
-            lastarg = list(pysig.parameters.values())[-1]
-        except IndexError:
-            has_stararg = False
-        else:
-            has_stararg = lastarg.kind == lastarg.VAR_POSITIONAL
+        defargs = tuple(None if p.default is p.empty else OmittedArg(p.default)
+                        for p in params)
+        n_posonly = sum(p.kind == p.POSITIONAL_ONLY for p in params)
+        n_pos_or_kw = sum(p.kind == p.POSITIONAL_OR_KEYWORD for p in params)
+        has_stararg = any(p.kind == p.VAR_POSITIONAL for p in params)
         _dispatcher.Dispatcher.__init__(self, self._tm.get_pointer(),
                                         arg_count, self._fold_args,
                                         argnames, defargs,
                                         can_fallback,
                                         has_stararg,
-                                        exact_match_required)
+                                        exact_match_required,
+                                        n_posonly,
+                                        n_pos_or_kw)
 
         self.doc = py_func.__doc__
         self._compiling_counter = CompilingCounter()
