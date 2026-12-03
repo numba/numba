@@ -3,7 +3,6 @@
 
 import collections
 import functools
-import inspect
 import sys
 import types as pytypes
 import uuid
