@@ -340,6 +340,7 @@ _options_mixin = include_default_options(
 
 class CPUTargetOptions(_options_mixin, TargetOptions):
     def finalize(self, flags, options):
+        flags.inherit_if_not_set("enable_veclib")
         if flags.enable_veclib:
             from numba.core import vector_library
             requested = config.VECLIB
@@ -347,6 +348,7 @@ class CPUTargetOptions(_options_mixin, TargetOptions):
                 # Opting in without an environment setting uses auto selection.
                 requested = 'auto'
             flags.veclib, _ = vector_library.resolve(requested)
+
         if not flags.is_set("enable_pyobject"):
             flags.enable_pyobject = True
 

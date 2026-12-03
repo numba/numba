@@ -1622,6 +1622,53 @@ class TestVeclibCaching(TestCase):
                 self.assertPreciseEqual(cached_v2(1), 2)
                 self.assertEqual(sum(cached_v2.stats.cache_hits.values()), 1)
 
+    def test_veclib_caller_skips_cache_for_inherited_callee(self):
+        def callee(x):
+            return x + 1
+
+        msg = (
+            'Cannot cache compiled function "callee" '
+            'as it uses a vector library'
+        )
+        cache_dir = temp_directory('veclib_cache_inherited_callee')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                cached_callee = jit(cache=True)(callee)
+
+                @jit(enable_veclib=True)
+                def caller(x):
+                    return cached_callee(x)
+
+                with self.assertWarnsRegex(NumbaWarning, msg):
+                    self.assertPreciseEqual(caller(1), 2)
+
+                self.check_cache_files(cache_dir, 0)
+
+    def test_veclib_caller_caches_opt_out_callee(self):
+        def callee(x):
+            return x + 1
+
+        cache_dir = temp_directory('veclib_cache_opt_out_callee')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                cached_callee = jit(cache=True, enable_veclib=False)(callee)
+
+                @jit(enable_veclib=True)
+                def caller(x):
+                    return cached_callee(x)
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', NumbaWarning)
+                    self.assertPreciseEqual(caller(1), 2)
+
+                callee_v2 = jit(cache=True, enable_veclib=False)(callee)
+                self.assertPreciseEqual(callee_v2(1), 2)
+                self.assertEqual(sum(callee_v2.stats.cache_hits.values()), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
