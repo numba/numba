@@ -12,7 +12,7 @@ import llvmlite.ir as llvmir
 from abc import abstractmethod, ABCMeta
 from numba.core import utils, config, cgutils
 from numba.core.llvm_bindings import create_pass_builder
-from numba.core.vector_library import NO_LIBRARY
+from numba.core.vector_library import NO_LIBRARY, _LIBRARIES
 from numba.core.runtime.nrtopt import remove_redundant_nrt_refct
 from numba.core.runtime import rtsys
 from numba.core.compiler_lock import require_global_compiler_lock
@@ -665,6 +665,16 @@ class CPUCodeLibrary(CodeLibrary):
     @vector_library.setter
     def vector_library(self, value):
         self._raise_if_finalized()
+        if not isinstance(value, str):
+            raise TypeError(
+                f"vector_library must be a str, got {type(value).__name__}"
+            )
+        valid = (NO_LIBRARY, *_LIBRARIES)
+        if value not in valid:
+            raise ValueError(
+                f"Invalid vector_library value {value!r}; "
+                f"expected one of {valid}"
+            )
         self._vector_library = value
 
     def _optimize_functions(self, ll_module):
