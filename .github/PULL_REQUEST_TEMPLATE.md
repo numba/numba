@@ -19,7 +19,7 @@ that do not conform to this expectation may be closed without merge.
 
 ## Related Issue
 
-<!-- Must reference an issue consider using a closing keyword e.g. "Closes
+<!-- Must reference an issue, consider using a closing keyword e.g. "Closes
      #1234" if the PR completely addresses it. -->
 <!-- See: https://help.github.com/articles/closing-issues-using-keywords/ -->
 
