@@ -24,7 +24,6 @@ from numba import cfunc, jit, njit
 from numba.core import codegen, vector_library
 from numba.core.caching import (
     CodeLibraryCacheImpl,
-    NullCache,
     UserWideCacheLocator,
     ZipCacheLocator,
     FunctionCache,
@@ -1534,20 +1533,48 @@ class TestVeclibCaching(TestCase):
 
         with override_config('CACHE_DIR', cache_dir):
             with mock.patch.object(vector_library, 'resolve',
-                                   return_value=(vector_library.NO_LIBRARY,
-                                                 None)):
+                                   return_value=('svml', None)):
+                disp = jit(cache=True, enable_veclib=True)(add_one)
                 with self.assertWarnsRegex(NumbaWarning, msg):
-                    disp = jit(cache=True, enable_veclib=True)(add_one)
-                self.assertIsInstance(disp._cache, NullCache)
-                self.assertPreciseEqual(disp(2.0), 3.0)
+                    self.assertPreciseEqual(disp(2.0), 3.0)
 
                 with self.assertWarnsRegex(NumbaWarning, msg):
                     fn = cfunc("float64(float64)", cache=True,
                                enable_veclib=True)(add_one)
-                self.assertIsInstance(fn._cache, NullCache)
                 self.assertPreciseEqual(fn.ctypes(2.0), 3.0)
 
                 self.check_cache_files(cache_dir, 0)
+
+    def test_enable_veclib_no_library_caches(self):
+        # Caching is decided at codegen via library.uses_vector_library, so
+        # enable_veclib=True still caches when resolution falls back to
+        # NO_LIBRARY. These tests verify that behavior.
+        def add_one(x):
+            return x + 1.0
+
+        cache_dir = temp_directory('veclib_cache_nolib')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=(vector_library.NO_LIBRARY,
+                                                 None)):
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', NumbaWarning)
+                    disp = jit(cache=True, enable_veclib=True)(add_one)
+                    self.assertPreciseEqual(disp(2.0), 3.0)
+
+                    fn = cfunc("float64(float64)", cache=True,
+                               enable_veclib=True)(add_one)
+                    self.assertPreciseEqual(fn.ctypes(2.0), 3.0)
+
+                disp_v2 = jit(cache=True, enable_veclib=True)(add_one)
+                self.assertPreciseEqual(disp_v2(2.0), 3.0)
+                self.assertEqual(sum(disp_v2.stats.cache_hits.values()), 1)
+
+                fn_v2 = cfunc("float64(float64)", cache=True,
+                              enable_veclib=True)(add_one)
+                self.assertPreciseEqual(fn_v2.ctypes(2.0), 3.0)
+                self.assertEqual(fn_v2._cache_hits, 1)
 
     def test_cached_caller_with_veclib_callee_skips_cache(self):
         callee = jit(enable_veclib=True)(lambda x: x + 1)

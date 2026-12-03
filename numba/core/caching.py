@@ -37,17 +37,6 @@ def _cache_log(msg, *args):
         print(msg)
 
 
-_CANNOT_CACHE_VECLIB_REASON = "as it uses a vector library"
-
-
-def warn_cannot_cache_vector_library(py_func):
-    msg = ('Cannot cache compiled function "%s" %s'
-           % (py_func.__name__, _CANNOT_CACHE_VECLIB_REASON))
-    warnings.warn_explicit(msg, NumbaWarning,
-                           py_func.__code__.co_filename,
-                           py_func.__code__.co_firstlineno)
-
-
 class _Cache(metaclass=ABCMeta):
 
     @property
@@ -546,7 +535,7 @@ class CompileResultCacheImpl(CacheImpl):
             cannot_cache = ("as it uses dynamic globals "
                             "(such as ctypes pointers and large global arrays)")
         elif cres.library.uses_vector_library:
-            cannot_cache = _CANNOT_CACHE_VECLIB_REASON
+            cannot_cache = "as it uses a vector library"
         if cannot_cache:
             msg = ('Cannot cache compiled function "%s" %s'
                    % (cres.fndesc.qualname.split('.')[-1], cannot_cache))

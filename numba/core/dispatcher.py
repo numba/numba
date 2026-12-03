@@ -19,8 +19,7 @@ from numba.core.typeconv.rules import default_type_manager
 from numba.core.typing.templates import fold_arguments
 from numba.core.typing.typeof import Purpose, typeof
 from numba.core.bytecode import get_code_object
-from numba.core.caching import (NullCache, FunctionCache,
-                                warn_cannot_cache_vector_library)
+from numba.core.caching import NullCache, FunctionCache
 from numba.core import entrypoints
 import numba.core.event as ev
 
@@ -820,9 +819,6 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
         return types.Dispatcher(self)
 
     def enable_caching(self):
-        if self.targetoptions.get('enable_veclib'):
-            warn_cannot_cache_vector_library(self.py_func)
-            return
         self._cache = FunctionCache(self.py_func)
 
     def __get__(self, obj, objtype=None):
