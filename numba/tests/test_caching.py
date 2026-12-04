@@ -1513,5 +1513,91 @@ class TestInTreeCacheLocatorFsAgnostic(TestCase):
                          regular_locator.get_source_stamp())
 
 
+class TestCacheCompilerFlags(TestCase):
+
+    def test_jit_cfunc_and_ufunc_flags_separation(self):
+        from numba import cfunc, jit, vectorize
+
+        def mul_zero(x):
+            return x * 0.0
+
+        cache_dir = temp_directory(self.__class__.__name__)
+        with override_config('CACHE_DIR', cache_dir):
+            variants = (
+                ({'fastmath': False}, np.isnan),
+                ({'fastmath': True}, lambda y: y == 0.0),
+                ({'fastmath': {'nnan', 'ninf', 'nsz'}}, lambda y: y == 0.0),
+                ({'inline': 'always'}, np.isnan),
+                ({'boundscheck': True}, np.isnan),
+            )
+            for opts, check in variants:
+                with self.subTest(opts=opts):
+                    fn = jit(cache=True, **opts)(mul_zero)
+                    self.assertTrue(check(fn(np.inf)))
+                    self.assertEqual(sum(fn.stats.cache_hits.values()), 0)
+
+                    fn_hit = jit(cache=True, **opts)(mul_zero)
+                    self.assertTrue(check(fn_hit(np.inf)))
+                    self.assertEqual(sum(fn_hit.stats.cache_hits.values()), 1)
+
+            cf_ieee = cfunc('float64(float64)', fastmath=False, cache=True)(
+                mul_zero
+            )
+            cf_fast = cfunc('float64(float64)', fastmath=True, cache=True)(
+                mul_zero
+            )
+            self.assertEqual((cf_ieee._cache_hits, cf_fast._cache_hits), (0, 0))
+            self.assertTrue(np.isnan(cf_ieee.ctypes(np.inf)))
+            self.assertPreciseEqual(cf_fast.ctypes(np.inf), 0.0)
+
+            cf_hit = cfunc('float64(float64)', fastmath=True, cache=True)(
+                mul_zero
+            )
+            self.assertEqual(cf_hit._cache_hits, 1)
+
+            uf_ieee = vectorize(['float64(float64)'], fastmath=False,
+                                cache=True)(mul_zero)
+            uf_fast = vectorize(['float64(float64)'], fastmath=True,
+                                cache=True)(mul_zero)
+            self.assertTrue(np.isnan(uf_ieee(np.inf)))
+            self.assertPreciseEqual(uf_fast(np.inf), 0.0)
+
+    def test_callable_inline_skips_cache_safely(self):
+        from numba import jit
+
+        def add_one(x):
+            return x + 1
+
+        cache_dir = temp_directory('test_cache_callable_inline')
+        with override_config('CACHE_DIR', cache_dir):
+            fn = jit(cache=True, inline=lambda *args: False)(add_one)
+            self.assertEqual(fn(2), 3)
+            fn2 = jit(cache=True, inline=lambda *args: False)(add_one)
+            self.assertEqual(fn2(2), 3)
+            self.assertEqual(sum(fn2.stats.cache_hits.values()), 0)
+            cache_files = [
+                name for _, _, files in os.walk(cache_dir)
+                for name in files if name.endswith(('.nbi', '.nbc'))
+            ]
+            self.assertEqual(cache_files, [])
+
+    def test_flags_cache_key_normalization(self):
+        from numba.core import compiler
+        from numba.core.caching import _flags_cache_key
+
+        self.assertIsNone(_flags_cache_key(None))
+        self.assertIsNone(_flags_cache_key(object()))
+
+        f1 = compiler.Flags()
+        f1.fastmath = {'reassoc', 'afn'}
+        f2 = compiler.Flags()
+        f2.fastmath = {'afn', 'reassoc'}
+        self.assertEqual(_flags_cache_key(f1), _flags_cache_key(f2))
+
+        f3 = compiler.Flags()
+        f3.inline = lambda *args: True
+        self.assertIsNone(_flags_cache_key(f3))
+
+
 if __name__ == '__main__':
     unittest.main()
