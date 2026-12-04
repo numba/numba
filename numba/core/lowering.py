@@ -441,18 +441,12 @@ class Lower(BaseLower):
                 if defn.value is eh.exception_check:
                     if isinstance(block.terminator, ir.Branch):
                         targetblk = self.blkmap[block.terminator.truebr]
-                        # NOTE: This hacks in an attribute for call_conv to
-                        #       pick up. This hack is no longer needed when
-                        #       all old-style implementations are gone.
-                        self.builder._in_try_block = {'target': targetblk}
+                        self.call_conv.set_exception_handler(self.builder,
+                                                             targetblk)
                         break
 
     def post_block(self, block):
-        # Clean-up
-        try:
-            del self.builder._in_try_block
-        except AttributeError:
-            pass
+        self.call_conv.set_exception_handler(self.builder, None)
 
     def lower_inst(self, inst):
         # Set debug location for all subsequent LL instructions
