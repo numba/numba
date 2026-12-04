@@ -534,6 +534,8 @@ class CompileResultCacheImpl(CacheImpl):
         elif cres.library.has_dynamic_globals:
             cannot_cache = ("as it uses dynamic globals "
                             "(such as ctypes pointers and large global arrays)")
+        elif cres.library.uses_vector_library:
+            cannot_cache = "as it uses a vector library"
         if cannot_cache:
             msg = ('Cannot cache compiled function "%s" %s'
                    % (cres.fndesc.qualname.split('.')[-1], cannot_cache))
@@ -566,7 +568,7 @@ class CodeLibraryCacheImpl(CacheImpl):
         """
         Check cachability of the given CodeLibrary.
         """
-        return not codelib.has_dynamic_globals
+        return not (codelib.has_dynamic_globals or codelib.uses_vector_library)
 
     def get_filename_base(self, fullname, abiflags):
         parent = super(CodeLibraryCacheImpl, self)

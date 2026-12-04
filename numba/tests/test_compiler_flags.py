@@ -1,10 +1,11 @@
 import re
+from unittest import mock
 
-from numba import njit
+from numba import jit, njit
 from numba.core.extending import overload
 from numba.core.targetconfig import ConfigStack
 from numba.core.compiler import Flags, DEFAULT_FLAGS
-from numba.core import types
+from numba.core import types, vector_library
 from numba.core.funcdesc import default_mangler
 
 from numba.tests.support import TestCase, unittest
@@ -16,6 +17,28 @@ class TestCompilerFlags(TestCase):
         msg = "'Flags' object has no attribute 'this_really_does_not_exist'"
         with self.assertRaisesRegex(AttributeError, msg):
             flags.this_really_does_not_exist = True
+
+    def test_enable_veclib_inheritance(self):
+        with mock.patch.object(vector_library, 'resolve',
+                               return_value=('svml', None)):
+            @jit
+            def inherited_callee(x):
+                return x + 1
+
+            @jit(enable_veclib=False)
+            def opt_out_callee(x):
+                return x + 1
+
+            @jit(enable_veclib=True)
+            def caller(x):
+                return inherited_callee(x) + opt_out_callee(x)
+
+            self.assertEqual(caller(1), 4)
+            inherited_cres = next(iter(inherited_callee.overloads.values()))
+            opt_out_cres = next(iter(opt_out_callee.overloads.values()))
+            self.assertEqual(inherited_cres.library.vector_library, 'svml')
+            self.assertEqual(opt_out_cres.library.vector_library,
+                             vector_library.NO_LIBRARY)
 
 
 class TestCompilerFlagCachedOverload(TestCase):
