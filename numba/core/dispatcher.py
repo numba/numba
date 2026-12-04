@@ -76,14 +76,14 @@ class _FunctionCompiler(object):
                               stararg_handler)
         return self.pysig, args
 
-    def compile(self, args, return_type):
-        status, retval = self._compile_cached(args, return_type)
+    def compile(self, args, return_type, *, flags):
+        status, retval = self._compile_cached(args, return_type, flags=flags)
         if status:
             return retval
         else:
             raise retval
 
-    def _compile_cached(self, args, return_type):
+    def _compile_cached(self, args, return_type, *, flags):
         key = tuple(args), return_type
         try:
             return False, self._failed_cache[key]
@@ -91,18 +91,20 @@ class _FunctionCompiler(object):
             pass
 
         try:
-            retval = self._compile_core(args, return_type)
+            retval = self._compile_core(args, return_type, flags=flags)
         except errors.TypingError as e:
             self._failed_cache[key] = e
             return False, e
         else:
             return True, retval
 
-    def _compile_core(self, args, return_type):
+    def target_flags(self):
+        config.reload_config()
         flags = compiler.Flags()
         self.targetdescr.options.parse_as_flags(flags, self.targetoptions)
-        flags = self._customize_flags(flags)
+        return self._customize_flags(flags)
 
+    def _compile_core(self, args, return_type, *, flags):
         impl = self._get_implementation(args, {})
         cres = compiler.compile_extra(self.targetdescr.typing_context,
                                       self.targetdescr.target_context,
@@ -896,8 +898,10 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
                 existing = self.overloads.get(tuple(args))
                 if existing is not None:
                     return existing.entry_point
+                flags = self._compiler.target_flags()
                 # Try to load from disk cache
-                cres = self._cache.load_overload(sig, self.targetctx)
+                cres = self._cache.load_overload(sig, self.targetctx,
+                                                 flags=flags)
                 if cres is not None:
                     self._cache_hits[sig] += 1
                     # XXX fold this in add_overload()? (also see compiler.py)
@@ -916,14 +920,15 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
                 )
                 with ev.trigger_event("numba:compile", data=ev_details):
                     try:
-                        cres = self._compiler.compile(args, return_type)
+                        cres = self._compiler.compile(args, return_type,
+                                                      flags=flags.copy())
                     except errors.ForceLiteralArg as e:
                         def folded(args, kws):
                             return self._compiler.fold_argument_types(args,
                                                                       kws)[1]
                         raise e.bind_fold_arguments(folded)
                     self.add_overload(cres)
-                self._cache.save_overload(sig, cres)
+                self._cache.save_overload(sig, cres, flags=flags)
                 return cres.entry_point
 
     def get_compile_result(self, sig):
