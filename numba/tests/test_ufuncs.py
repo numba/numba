@@ -511,6 +511,23 @@ class TestUFuncs(BasicUFuncTest, TestCase):
                     atol=0.0
                 )
 
+    def _check_tanh_special(self, got, expected, z):
+        # Compare np.tanh results for special (inf/nan) inputs.
+        msg = f"Input: {z!r}"
+        np.testing.assert_equal(got.real, expected.real, err_msg=msg)
+        # For tanh(+-inf + iy) the imaginary part is a zero whose sign
+        # is unspecified (see FreeBSD's s_ctanh.c, from which NumPy's
+        # algorithm derives). When 2*y overflows, platform math
+        # libraries disagree on that sign (e.g. Windows vs Linux), so
+        # only check that the imaginary part is zero.
+        fmax = np.finfo(type(z.real)).max
+        sign_unspecified = (np.isinf(z.real) and np.isfinite(z.imag)
+                            and abs(z.imag) > fmax / 2)
+        if sign_unspecified:
+            self.assertEqual(got.imag, 0, msg)
+        else:
+            np.testing.assert_equal(got.imag, expected.imag, err_msg=msg)
+
     def test_tanh_complex_special_values(self):
         @njit
         def tanh_func(x):
@@ -545,21 +562,8 @@ class TestUFuncs(BasicUFuncTest, TestCase):
         ]
 
         for z in values:
-            expected = np.tanh(z)
-            got = tanh_func(z)
+            self._check_tanh_special(tanh_func(z), np.tanh(z), z)
 
-            np.testing.assert_equal(
-                got, expected, err_msg=f"Input: {z!r}"
-            )
-            if expected.imag == 0 and not (
-                sys.platform == "win32"
-                and np.isinf(z.real)
-                and abs(z.imag) == 1e308
-            ):
-                self.assertEqual(
-                    np.signbit(got.imag),
-                    np.signbit(expected.imag)
-                )
     def test_tanh_complex64_special_values(self):
         @njit
         def tanh_func(x):
@@ -580,15 +584,7 @@ class TestUFuncs(BasicUFuncTest, TestCase):
         ]
 
         for z in values:
-            expected = np.tanh(z)
-            got = tanh_func(z)
-            np.testing.assert_equal(got, expected)
-
-            if expected.imag == 0:
-                self.assertEqual(
-                    np.signbit(got.imag),
-                    np.signbit(expected.imag)
-                )
+            self._check_tanh_special(tanh_func(z), np.tanh(z), z)
 
     def test_arcsinh_ufunc(self):
         self.basic_ufunc_test(np.arcsinh, kinds='cf')
