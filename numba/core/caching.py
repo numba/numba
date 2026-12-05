@@ -105,11 +105,26 @@ class _CacheLocator(metaclass=ABCMeta):
     A filesystem locator for caching a given function.
     """
 
+    _allow_readonly_cache = False
+
     def ensure_cache_path(self):
+        """Ensure the cache path exists and return whether it is writable."""
         path = self.get_cache_path()
         os.makedirs(path, exist_ok=True)
-        # Ensure the directory is writable by trying to write a temporary file
-        tempfile.TemporaryFile(dir=path).close()
+        try:
+            # Ensure the directory is writable by trying to write a temporary
+            # file.
+            tempfile.TemporaryFile(dir=path).close()
+        except OSError as e:
+            if (not self._allow_readonly_cache or
+                    e.errno not in (errno.EACCES, errno.EROFS) or
+                    not os.path.isdir(path) or
+                    not os.access(path, os.R_OK | os.X_OK)):
+                raise
+            # A pre-populated read-only cache can still be loaded. Saving is
+            # skipped when this method returns False.
+            return False
+        return True
 
     @abstractmethod
     def get_cache_path(self):
@@ -212,6 +227,8 @@ class UserProvidedCacheLocator(_SourceFileBackedLocatorMixin, _CacheLocator):
     A locator that always point to the user provided directory in
     `numba.config.CACHE_DIR`
     """
+    _allow_readonly_cache = True
+
     def __init__(self, py_func, py_file):
         self._py_file = py_file
         self._lineno = py_func.__code__.co_firstlineno
@@ -807,7 +824,8 @@ class Cache(_Cache):
             return
         if not self._impl.check_cachable(data):
             return
-        self._impl.locator.ensure_cache_path()
+        if self._impl.locator.ensure_cache_path() is False:
+            return
         key = self._index_key(sig, data.codegen)
         data = self._impl.reduce(data)
         self._cache_file.save(key, data)

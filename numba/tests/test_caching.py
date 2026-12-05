@@ -22,6 +22,7 @@ import numba
 from numba import njit
 from numba.core import codegen
 from numba.core.caching import (
+    UserProvidedCacheLocator,
     UserWideCacheLocator,
     ZipCacheLocator,
     FunctionCache,
@@ -1419,6 +1420,31 @@ class TestCFuncCache(BaseCacheTest):
         self.check_module(mod)
 
         self.run_in_separate_process()
+
+
+class TestUserProvidedCacheLocator(TestCase):
+
+    @skip_bad_access
+    @unittest.skipIf(os.name == "nt",
+                     "cannot easily make a directory read-only on Windows")
+    def test_readonly_cache_path_is_retained(self):
+        def function():
+            pass
+
+        cache_parent = temp_directory("test_readonly_user_cache")
+        self.addCleanup(shutil.rmtree, cache_parent, ignore_errors=True)
+
+        with override_config("CACHE_DIR", cache_parent):
+            locator = UserProvidedCacheLocator(function, __file__)
+            cache_path = locator.get_cache_path()
+            os.makedirs(cache_path)
+            old_perms = os.stat(cache_path).st_mode
+            os.chmod(cache_path, 0o500)
+            self.addCleanup(os.chmod, cache_path, old_perms)
+
+            locator = UserProvidedCacheLocator.from_function(function, __file__)
+            self.assertIsInstance(locator, UserProvidedCacheLocator)
+            self.assertFalse(locator.ensure_cache_path())
 
 
 class TestLocator(InTreeCacheLocator):
