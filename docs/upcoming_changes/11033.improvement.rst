@@ -1,0 +1,7 @@
+Allow loading from a read-only user cache directory
+---------------------------------------------------
+
+When ``NUMBA_CACHE_DIR`` points to an existing readable directory that is not
+writable, Numba now keeps using any valid cached overloads and skips saving new
+cache entries instead of disabling caching for that function. Locators other
+than the user-provided cache directory retain their existing fallback behavior.
