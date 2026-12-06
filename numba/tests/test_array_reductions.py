@@ -3,7 +3,7 @@ from itertools import product, combinations_with_replacement
 import numpy as np
 
 from numba import jit, njit, typeof, types
-from numba.np.numpy_support import numpy_version
+from numba.np.numpy_support import as_dtype, numpy_version
 from numba.tests.support import TestCase, MemoryLeakMixin, tag, skip_if_numpy_2
 import unittest
 
@@ -833,6 +833,33 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
 
         self.check_median_basic(pyfunc, variations)
 
+    def test_np_median_scalar(self):
+        self.check_scalar_basic(array_median_global)
+
+        cfunc = jit(nopython=True)(array_median_global)
+
+        def check(arg):
+            self.assertPreciseEqual(cfunc(arg), array_median_global(arg))
+
+        check(np.int64(-3))
+        check(np.uint32(5))
+
+        check(np.complex64(2 + 3j))
+        check(np.complex128(-1 - 1j))
+        check(np.complex64(complex('nan')))
+
+        check(5)
+        check(True)
+        check(3.5)
+
+        check(np.timedelta64())
+        check(np.timedelta64(5, 'ms'))
+        check(np.timedelta64(-3, 'D'))
+        check(np.timedelta64('NaT', 's'))
+
+        with self.assertTypingError():
+            cfunc(np.datetime64('2020-01-01'))
+
     def check_percentile_and_quantile(self, pyfunc, q_upper_bound):
         cfunc = jit(nopython=True)(pyfunc)
 
@@ -1104,6 +1131,76 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
 
     def test_array_cumprod_global(self):
         self.check_cumulative(array_cumprod_global)
+
+    def check_cumulative_scalar(self, pyfunc):
+        cfunc = jit(nopython=True)(pyfunc)
+        dtypes = [np.bool_, np.int8, np.int16, np.int32, np.int64,
+                  np.uint8, np.uint16, np.uint32, np.uint64,
+                  np.float32, np.float64, np.complex64, np.complex128]
+        for dtype in dtypes:
+            val = dtype(3)
+            with self.subTest(dtype=dtype):
+                nb_val = cfunc(val)
+                py_val = pyfunc(val)
+                self.assertEqual(nb_val.dtype, py_val.dtype)
+                self.assertPreciseEqual(nb_val, py_val)
+
+    def test_array_cumsum_scalar(self):
+        self.check_cumulative_scalar(array_cumsum_global)
+
+    def test_array_cumprod_scalar(self):
+        self.check_cumulative_scalar(array_cumprod_global)
+
+    def get_return_dtype(self, cfunc, arr):
+        arrty = typeof(arr)
+        for sig in cfunc.nopython_signatures:
+            if sig.args[0] == arrty:
+                return as_dtype(sig.return_type)
+        raise AssertionError("no signature compiled for %s" % (arrty,))
+
+    def test_accumulator_dtype_parity(self):
+        """NumPy parity for the accumulator dtype of the reductions.
+
+        See issue #10846: booleans and integers narrower than the platform
+        integer accumulate into intp (signed) or uintp (unsigned), the other
+        dtypes keep their own type.
+        """
+        dtypes = [np.bool_, np.int8, np.int16, np.int32, np.int64,
+                  np.uint8, np.uint16, np.uint32, np.uint64,
+                  np.float32, np.float64, np.complex64, np.complex128]
+        pyfuncs = [array_sum_global, array_prod_global, array_nansum,
+                   array_nanprod, array_cumsum_global, array_cumprod_global,
+                   array_nancumsum, array_nancumprod]
+        for pyfunc in pyfuncs:
+            cfunc = jit(nopython=True)(pyfunc)
+            for dtype in dtypes:
+                arr = np.arange(1, 5).astype(dtype)
+                expected = pyfunc(arr)
+                got = cfunc(arr)
+                if isinstance(got, np.ndarray):
+                    got_dtype = got.dtype
+                else:
+                    got_dtype = self.get_return_dtype(cfunc, arr)
+                with self.subTest(pyfunc=pyfunc.__name__, dtype=dtype):
+                    self.assertEqual(got_dtype, np.asarray(expected).dtype)
+
+        # Only some of the reductions have a scalar variant, but those that do
+        # must return the accumulator dtype too.
+        scalar_pyfuncs = [array_sum_global, array_prod_global,
+                          array_cumsum_global, array_cumprod_global]
+        for pyfunc in scalar_pyfuncs:
+            cfunc = jit(nopython=True)(pyfunc)
+            for dtype in dtypes:
+                val = dtype(3)
+                expected = pyfunc(val)
+                got = cfunc(val)
+                if isinstance(got, np.ndarray):
+                    got_dtype = got.dtype
+                else:
+                    got_dtype = self.get_return_dtype(cfunc, val)
+                with self.subTest(pyfunc=pyfunc.__name__, dtype=dtype,
+                                  scalar=True):
+                    self.assertEqual(got_dtype, np.asarray(expected).dtype)
 
     def check_aggregation_magnitude(self, pyfunc, is_prod=False):
         """
