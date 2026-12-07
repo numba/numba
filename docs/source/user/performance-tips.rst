@@ -226,8 +226,16 @@ supported libraries for the current platform in order and falls back to
 +================+==========================================+
 | macOS arm64    | ``darwin_libsystem_m``, ``accelerate``   |
 +----------------+------------------------------------------+
+| Linux x86_64   | ``libmvec``, ``svml``, ``amdlibm``       |
++----------------+------------------------------------------+
+| Linux aarch64  | ``libmvec``, ``sleefgnuabi``, ``armpl``  |
++----------------+------------------------------------------+
 | Other          | ``NoLibrary``                            |
 +----------------+------------------------------------------+
+
+Full x86 ``libmvec`` mappings (including ``tan``) require
+`glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
+or newer.
 
 To request or disable a library explicitly, set :envvar:`NUMBA_VECLIB`, for
 example::
@@ -256,6 +264,11 @@ intrinsic and the version that is used is determined through the use of the
 ``fastmath`` keyword. The default is to use high accuracy which is accurate to
 within ``1 ULP``, however if ``fastmath`` is set to ``True`` then the lower
 accuracy versions of the intrinsics are used (answers to within ``4 ULP``).
+
+.. deprecated::
+    Automatic process-wide Intel SVML is deprecated. Prefer
+    ``@jit(enable_veclib=True)`` with ``NUMBA_VECLIB=svml`` or ``auto``.
+    See :ref:`vector math libraries <vector-math-libraries>`.
 
 
 First obtain SVML, using conda for example::

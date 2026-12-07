@@ -373,8 +373,12 @@ Compilation options
      and must be supported for the current platform and architecture.
 
    Currently, macOS arm64 supports ``darwin_libsystem_m`` and ``accelerate``,
-   which ``auto`` tries in that order. On other platforms, ``auto`` selects
-   ``NoLibrary``.
+   which ``auto`` tries in that order. Linux x86_64 supports ``libmvec``,
+   ``svml``, and ``amdlibm``. Linux aarch64 supports ``libmvec``,
+   ``sleefgnuabi``, and ``armpl``. On other platforms, ``auto`` selects
+   ``NoLibrary``. Full x86 ``libmvec`` mappings (including ``tan``) require
+   `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
+   or newer.
 
    Numba checks that a library exports the symbols LLVM may use before selecting
    it. A discovered library may be rejected if it lacks required symbols.
@@ -391,6 +395,10 @@ Compilation options
    *Default value:* None
 
 .. envvar:: NUMBA_DISABLE_INTEL_SVML
+
+    .. deprecated::
+       Prefer ``@jit(enable_veclib=True)`` with :envvar:`NUMBA_VECLIB` ``=svml``.
+       See :ref:`intel-svml`.
 
     If set to non-zero and Intel SVML is available, the use of SVML will be
     disabled.
