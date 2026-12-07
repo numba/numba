@@ -134,17 +134,17 @@ class TestVectorLibraryIntegration(TestCase):
 
     @linux_x86_only
     @_needs_veclib('libmvec')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'libmvec'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_skylake_env, 'NUMBA_VECLIB': 'libmvec'})
     def test_libmvec_x86_vector_library_call(self):
-        # Prefer AVX widths LLVM picks on typical x86_64 hosts; SSE forms
-        # remain mapped and may appear on narrower targets.
         self._check_vector_library_call(
             ((np.float32, '_ZGVdN8v_sinf'), (np.float64, '_ZGVdN4v_sin')),
         )
 
     @linux_x86_only
     @_needs_veclib('svml')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'svml'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_skylake_env, 'NUMBA_VECLIB': 'svml'})
     def test_svml_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, '__svml_sinf8'), (np.float64, '__svml_sin4')),
@@ -152,7 +152,8 @@ class TestVectorLibraryIntegration(TestCase):
 
     @linux_x86_only
     @_needs_veclib('amdlibm')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'amdlibm'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_skylake_env, 'NUMBA_VECLIB': 'amdlibm'})
     def test_amdlibm_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, 'amd_vrs4_sinf'), (np.float64, 'amd_vrd2_sin')),
