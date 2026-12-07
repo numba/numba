@@ -1,11 +1,13 @@
 import os
 import tempfile
+import warnings
 from textwrap import dedent
 import unittest
 from unittest import mock
 from numba.tests.support import (TestCase, temp_directory, override_env_config,
                                  run_in_subprocess)
-from numba.core import config, vector_library
+from numba.core import config, errors, vector_library
+import numba
 
 try:
     import yaml
@@ -235,15 +237,17 @@ class TestVectorLibrary(TestCase):
         self.addCleanup(vector_library._load.cache_clear)
 
     def test_candidates(self):
+        linux_x86 = ('libmvec', 'svml', 'amdlibm')
         cases = (
             ('darwin', 'arm64', ('darwin_libsystem_m', 'accelerate')),
             ('darwin', 'x86_64', ()),
-            ('linux', 'x86_64', ()),
+            ('linux', 'x86_64', linux_x86),
+            ('linux', 'amd64', linux_x86),
             ('linux2', 'AMD64', ()),
             ('win32', 'AMD64', ()),
             ('win32', 'x86_64', ()),
             ('darwin', 'amd64', ()),
-            ('linux', 'aarch64', ()),
+            ('linux', 'aarch64', ('libmvec', 'sleefgnuabi', 'armpl')),
             ('freebsd', 'x86_64', ()),
         )
         for system, machine, expected in cases:
@@ -289,6 +293,57 @@ class TestVectorLibrary(TestCase):
         # that LLVM's vector-library pass emits, so _load() can verify them.
         for name in vector_library._LIBRARIES:
             self.assertTrue(vector_library._symbols(name))
+        for machine in ('x86_64', 'aarch64'):
+            with self.subTest(libmvec_machine=machine):
+                with mock.patch.object(vector_library.platform, 'machine',
+                                       return_value=machine):
+                    symbols = vector_library._symbols('libmvec')
+                    self.assertTrue(symbols)
+                    if machine == 'x86_64':
+                        self.assertIn('_ZGVbN2v_sin', symbols)
+                    else:
+                        self.assertIn('_ZGVnN2v_sin', symbols)
+
+    def test_try_enable_svml_deprecation_warning(self):
+        binding = numba.llvmlite.binding
+        with (
+            mock.patch.object(numba.config, 'VECLIB', None),
+            mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 0),
+            mock.patch.object(numba.sys, 'platform', 'linux'),
+            mock.patch.object(binding, 'load_library_permanently'),
+            mock.patch.object(binding.targets, 'has_svml',
+                              create=True, return_value=True),
+            mock.patch.object(binding, 'set_option') as set_option,
+        ):
+            with self.assertWarns(errors.NumbaDeprecationWarning) as cm:
+                self.assertTrue(numba._try_enable_svml())
+            self.assertIn('deprecated', str(cm.warning).lower())
+            self.assertIn('NUMBA_VECLIB=svml', str(cm.warning))
+            set_option.assert_called_once_with('SVML', '-vector-library=SVML')
+
+        with mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 1):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                self.assertFalse(numba._try_enable_svml())
+            self.assertFalse(any(
+                isinstance(item.message, errors.NumbaDeprecationWarning)
+                for item in caught
+            ))
+
+        with (
+            mock.patch.object(numba.config, 'VECLIB', None),
+            mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 0),
+            mock.patch.object(numba.sys, 'platform', 'linux'),
+            mock.patch.object(binding, 'load_library_permanently',
+                              side_effect=OSError('missing')),
+        ):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                self.assertFalse(numba._try_enable_svml())
+            self.assertFalse(any(
+                isinstance(item.message, errors.NumbaDeprecationWarning)
+                for item in caught
+            ))
 
     def test_resolve_fallback_and_errors(self):
         # Borrow three registered keys from _LIBRARIES so resolve() accepts
