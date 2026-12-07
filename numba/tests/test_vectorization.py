@@ -16,6 +16,7 @@ def _needs_veclib(name):
         f'requires {name} ({soname})',
     )
 
+
 _DEBUG = False
 if _DEBUG:
     from llvmlite import binding as llvm
