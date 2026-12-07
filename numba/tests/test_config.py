@@ -235,6 +235,11 @@ class TestVectorLibrary(TestCase):
         self.addCleanup(vector_library._load.cache_clear)
 
     def test_candidates(self):
+        """Note that this test is NOT thread-safe.
+
+        It temporarily patches the process-wide sys.platform and
+        platform.machine attributes.
+        """
         cases = (
             ('darwin', 'arm64', ('darwin_libsystem_m', 'accelerate')),
             ('darwin', 'x86_64', ()),
