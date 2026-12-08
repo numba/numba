@@ -596,7 +596,12 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
         self.check_scalar_temporal(array_amax)
 
     def test_argmin_basic(self):
+        #array testing
         self.check_reduction_basic(array_argmin)
+        #scalar testing
+        self.check_scalar_basic(array_argmin_global)
+        #temporal testing
+        self.check_scalar_temporal(array_argmin_global)
 
     def test_argmax_basic(self):
         self.check_reduction_basic(array_argmax)
