@@ -202,6 +202,45 @@ Execution times are as follows, ``fastmath`` again improves performance.
 | ``do_sum_parallel_fast``|      5.37 ms    |
 +-------------------------+-----------------+
 
+.. _vector-math-libraries:
+
+Vector math libraries
+---------------------
+
+Numba can configure LLVM to use a vector math library for a function.
+Opt in when compiling the identity example from above::
+
+    import numpy as np
+    from numba import jit
+
+    @jit(enable_veclib=True)
+    def ident_veclib(x):
+        return np.cos(x) ** 2 + np.sin(x) ** 2
+
+When :envvar:`NUMBA_VECLIB` is unset, opting in uses ``auto``, which tries
+supported libraries for the current platform in order and falls back to
+``NoLibrary`` if none can be loaded:
+
++----------------+------------------------------------------+
+| Platform       | ``auto`` search order                    |
++================+==========================================+
+| macOS arm64    | ``darwin_libsystem_m``, ``accelerate``   |
++----------------+------------------------------------------+
+| Other          | ``NoLibrary``                            |
++----------------+------------------------------------------+
+
+To request or disable a library explicitly, set :envvar:`NUMBA_VECLIB`, for
+example::
+
+    NUMBA_VECLIB=accelerate python example.py
+
+See the environment variable reference for current platform support and errors.
+
+Enabling a library allows LLVM to use its vector math functions where suitable;
+vectorization and vector calls are not guaranteed. Vector math
+libraries can change the accuracy of results, so check their numerical behavior
+for your application.
+
 .. _intel-svml:
 
 Intel SVML

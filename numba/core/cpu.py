@@ -217,6 +217,7 @@ class CPUContext(BaseContext):
         return dictobject.build_map(self, builder, dict_type, item_types, items)
 
     def post_lowering(self, mod, library):
+        library.vector_library = self.veclib
         if self.fastmath:
             fastmathpass.rewrite_module(mod, self.fastmath)
 
@@ -328,6 +329,7 @@ _options_mixin = include_default_options(
     "no_cfunc_wrapper",
     "parallel",
     "fastmath",
+    "enable_veclib",
     "error_model",
     "inline",
     "forceinline",
@@ -338,6 +340,15 @@ _options_mixin = include_default_options(
 
 class CPUTargetOptions(_options_mixin, TargetOptions):
     def finalize(self, flags, options):
+        flags.inherit_if_not_set("enable_veclib")
+        if flags.enable_veclib:
+            from numba.core import vector_library
+            requested = config.VECLIB
+            if requested is None:
+                # Opting in without an environment setting uses auto selection.
+                requested = 'auto'
+            flags.veclib, _ = vector_library.resolve(requested)
+
         if not flags.is_set("enable_pyobject"):
             flags.enable_pyobject = True
 
