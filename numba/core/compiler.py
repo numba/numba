@@ -171,6 +171,31 @@ detail""",
              "Used when generating lineinfo.")
     )
 
+    def cache_key(self):
+        """Normalize ``compiler.Flags`` into a deterministic, pickle-safe tuple
+        suitable for cache index keys, or return ``None`` if *flags* cannot be
+        represented safely.
+        """
+        if type(self) is not Flags:
+            return None
+        items = []
+        for name in sorted(self.options):
+            value = getattr(self, name)
+            if value is None or type(value) in (bool, int, str):
+                norm = value
+            elif type(value) is cpu.FastMathOptions:
+                norm = tuple(sorted(value.flags))
+            elif type(value) is cpu.ParallelOptions:
+                norm = tuple(sorted(value._get_values().items()))
+            elif type(value) is cpu.InlineOptions:
+                if value.has_cost_model:
+                    return None
+                norm = value.value
+            else:
+                return None
+            items.append((name, norm))
+        return tuple(items)
+
 
 DEFAULT_FLAGS = Flags()
 DEFAULT_FLAGS.nrt = True

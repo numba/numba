@@ -27,7 +27,7 @@ from numba.core.errors import NumbaWarning, NumbaDeprecationWarning
 from numba.core.base import BaseContext
 from numba.core.codegen import CodeLibrary
 from numba.core.compiler import CompileResult
-from numba.core import config, compiler, cpu_options
+from numba.core import config, compiler
 from numba.core.serialize import dumps
 
 
@@ -853,32 +853,6 @@ class Cache(_Cache):
                                              hasher(cvarbytes),))
 
 
-def _flags_cache_key(flags):
-    """Normalize ``compiler.Flags`` into a deterministic, pickle-safe tuple
-    suitable for cache index keys, or return ``None`` if *flags* cannot be
-    represented safely.
-    """
-    if type(flags) is not compiler.Flags:
-        return None
-    items = []
-    for name in sorted(flags.options):
-        value = getattr(flags, name)
-        if value is None or type(value) in (bool, int, str):
-            norm = value
-        elif type(value) is cpu_options.FastMathOptions:
-            norm = tuple(sorted(value.flags))
-        elif type(value) is cpu_options.ParallelOptions:
-            norm = tuple(sorted(value._get_values().items()))
-        elif type(value) is cpu_options.InlineOptions:
-            if value.has_cost_model:
-                return None
-            norm = value.value
-        else:
-            return None
-        items.append((name, norm))
-    return tuple(items)
-
-
 class FunctionCache(Cache):
     """
     Implements Cache that saves and loads CompileResult objects.
@@ -886,7 +860,7 @@ class FunctionCache(Cache):
     _impl_class = CompileResultCacheImpl
 
     def _index_key(self, sig, codegen, *, flags=None):
-        flags_key = _flags_cache_key(flags)
+        flags_key = None if flags is None else flags.cache_key()
         if flags_key is None:
             return None
         return super()._index_key(sig, codegen) + (flags_key,)
