@@ -238,6 +238,11 @@ class TestVectorLibrary(TestCase):
 
     def test_candidates(self):
         linux_x86 = ('libmvec', 'svml', 'amdlibm')
+        """Note that this test is NOT thread-safe.
+
+        It temporarily patches the process-wide sys.platform and
+        platform.machine attributes.
+        """
         cases = (
             ('darwin', 'arm64', ('darwin_libsystem_m', 'accelerate')),
             ('darwin', 'x86_64', ()),
