@@ -1,10 +1,9 @@
+from contextlib import ExitStack
 
 from llvmlite import ir
 
 from numba.core import types, cgutils
 from numba.core.pythonapi import box, unbox, NativeValue
-
-from contextlib import ExitStack
 
 
 @box(types.Record)

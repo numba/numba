@@ -11,7 +11,6 @@ from numba.core.typing.typeof import typeof, Purpose
 
 from numba.cpython import setobj, listobj
 from numba.np import numpy_support
-from contextlib import contextmanager, ExitStack
 
 
 #
