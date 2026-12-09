@@ -207,7 +207,13 @@ Execution times are as follows, ``fastmath`` again improves performance.
 Vector math libraries
 ---------------------
 
-Numba can configure LLVM to use a vector math library for a function.
+Setting ``enable_veclib=True`` lets LLVM replace scalar math calls such as
+``sin``, ``cos``, and ``exp`` with calls to SIMD implementations provided by
+vector math libraries. Please note that using this feature does not guarantee
+that LLVM will vectorize the code or emit vector math calls. Vector math
+libraries can change the accuracy of results, so check their numerical behavior
+for your application.
+
 Opt in when compiling the identity example from above::
 
     import numpy as np
@@ -233,21 +239,19 @@ supported libraries for the current platform in order and falls back to
 | Other          | ``NoLibrary``                            |
 +----------------+------------------------------------------+
 
-Full x86 ``libmvec`` mappings (including ``tan``) require
-`glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
-or newer.
+.. note::
 
-To request or disable a library explicitly, set :envvar:`NUMBA_VECLIB`, for
-example::
+   Full x86 ``libmvec`` mappings (including ``tan``) require
+   `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
+   or newer.
+
+To request a specific library or disable vector math library selection, set
+``NUMBA_VECLIB`` before importing Numba. For example::
 
     NUMBA_VECLIB=accelerate python example.py
+    NUMBA_VECLIB=NoLibrary python example.py
 
-See the environment variable reference for current platform support and errors.
-
-Enabling a library allows LLVM to use its vector math functions where suitable;
-vectorization and vector calls are not guaranteed. Vector math
-libraries can change the accuracy of results, so check their numerical behavior
-for your application.
+See the :envvar:`NUMBA_VECLIB` reference for platform support and errors.
 
 Linear algebra
 --------------
