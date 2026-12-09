@@ -409,7 +409,7 @@ Compilation options
    .. deprecated:: 0.69.0
       Automatic process-wide SVML is deprecated. To opt in to SVML on a
       supported platform, please use ``@jit(enable_veclib=True)`` with
-      ``NUMBA_VECLIB=svml``. See :envvar:`NUMBA_VECLIB`.
+      ``NUMBA_VECLIB=svml``. See :ref:`deprecation-automatic-svml`.
 
 .. envvar:: NUMBA_DISABLE_JIT
 
