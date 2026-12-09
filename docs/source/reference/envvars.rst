@@ -380,6 +380,11 @@ Compilation options
    `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
    or newer.
 
+   On Linux x86_64, selecting ``svml`` requires a compatible ``libsvml.so``
+   that Numba can find and load. The ``intel-cmplr-lib-rt`` conda package is
+   one way to obtain it. Set ``NUMBA_VECLIB=svml`` before importing Numba and
+   opt in with ``@jit(enable_veclib=True)``.
+
    Numba checks that a library exports the symbols LLVM may use before selecting
    it. A discovered library may be rejected if it lacks required symbols.
    Symbol availability alone does not establish ABI compatibility.
