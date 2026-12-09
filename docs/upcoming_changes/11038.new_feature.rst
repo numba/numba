@@ -1,0 +1,11 @@
+Added support for vector math libraries on Linux
+------------------------------------------------
+
+Functions compiled with ``@jit(enable_veclib=True)`` can now use vector math
+libraries on Linux x86_64 and AArch64. See :envvar:`NUMBA_VECLIB` for the
+libraries available on each platform.
+
+Automatic process-wide Intel SVML is deprecated. On Linux x86_64, SVML is
+now available through opted-in functions when ``NUMBA_VECLIB=svml`` is set
+before importing Numba. This requires a compatible SVML runtime to be
+discovered and loaded. See :ref:`deprecation-automatic-svml`.
