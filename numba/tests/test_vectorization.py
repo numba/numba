@@ -157,7 +157,7 @@ class TestVectorLibraryIntegration(TestCase):
         envvars={**_skylake_env, 'NUMBA_VECLIB': 'amdlibm'})
     def test_amdlibm_vector_library_call(self):
         self._check_vector_library_call(
-            ((np.float32, 'amd_vrs4_sinf'), (np.float64, 'amd_vrd2_sin')),
+            ((np.float32, 'amd_vrs8_sinf'), (np.float64, 'amd_vrd4_sin')),
         )
 
     @linux_aarch64_only
