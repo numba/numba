@@ -228,18 +228,6 @@ def box_numpy_random_generator(typ, val, c):
     return c.builder.load(res)
 
 
-@box(types.NumberClass)
-def box_number_class(typ, val, c):
-    from numba.np import numpy_support
-    np_dtype = numpy_support.as_dtype(typ.dtype)
-    return c.pyapi.unserialize(c.pyapi.serialize_object(np_dtype))
-
-
-@unbox(types.NumberClass)
-def unbox_number_class(typ, val, c):
-    return NativeValue(c.context.get_dummy_value())
-
-
 @box(types.NPDatetime)
 def box_npdatetime(typ, val, c):
     return c.pyapi.create_np_datetime(val, typ.unit_code)

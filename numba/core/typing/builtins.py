@@ -1,6 +1,5 @@
 import itertools
 
-import numpy as np
 import operator
 
 from numba.core import types, errors
@@ -799,6 +798,7 @@ class NumberClassAttribute(AttributeTemplate):
         """
         Resolve a NumPy number class's constructor (e.g. calling numpy.int32(...))
         """
+        import numpy as np
         ty = classty.instance_type
 
         def typer(val):

@@ -74,6 +74,7 @@ class TestNumbaImport(TestCase):
                    'numba.np.arraymath',
                    'numba.np.npdatetime',
                    'numba.np.npyimpl',
+                   'numba.np.boxing',
                    'numba.typed.typeddict',
                    'numba.typed.typedlist',
                    'numba.experimental.jitclass.base',]
