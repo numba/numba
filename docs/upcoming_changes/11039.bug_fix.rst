@@ -1,0 +1,5 @@
+Fix ellipsis indexing for zero-dimensional arrays
+-------------------------------------------------
+
+In compiled code, ``a[...]`` and ``a[...,]`` now return a zero-dimensional
+view that shares memory with the original zero-dimensional array.
