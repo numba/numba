@@ -98,16 +98,11 @@ class _FunctionCompiler(object):
         else:
             return True, retval
 
-    def current_flags(self):
-        """Resolve the flags in effect now, including those inherited.
-        """
+    def target_flags(self):
+        config.reload_config()
         flags = compiler.Flags()
         self.targetdescr.options.parse_as_flags(flags, self.targetoptions)
         return self._customize_flags(flags)
-
-    def target_flags(self):
-        config.reload_config()
-        return self.current_flags()
 
     def _compile_core(self, args, return_type, *, flags):
         impl = self._get_implementation(args, {})
@@ -207,8 +202,6 @@ class _DispatcherBase(_dispatcher.Dispatcher):
 
         # A mapping of signatures to compile results
         self.overloads = collections.OrderedDict()
-        # A mapping of (signature, flags.cache_key()) to compile results
-        self._specialized = {}
 
         self.py_func = py_func
         # other parts of Numba assume the old Python 2 name for code object
@@ -254,7 +247,6 @@ class _DispatcherBase(_dispatcher.Dispatcher):
     def _reset_overloads(self):
         self._clear()
         self.overloads.clear()
-        self._specialized.clear()
 
     def _make_finalizer(self):
         """
@@ -302,11 +294,8 @@ class _DispatcherBase(_dispatcher.Dispatcher):
 
     def add_overload(self, cres):
         args = tuple(cres.signature.args)
-        if args not in self.overloads:
-            # Multiple specializations per signature can exist; the C-level
-            # dispatch table keeps the first entry point for Python calls.
-            sig = [a._code for a in args]
-            self._insert(sig, cres.entry_point, cres.objectmode)
+        sig = [a._code for a in args]
+        self._insert(sig, cres.entry_point, cres.objectmode)
         self.overloads[args] = cres
 
     def fold_argument_types(self, args, kws):
@@ -906,13 +895,10 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
             with self._compiling_counter:
                 args, return_type = sigutils.normalize_signature(sig)
                 # Don't recompile if signature already exists
-                args = tuple(args)
-                key = args, self._compiler.current_flags().cache_key()
-                existing = self._specialized.get(key)
+                existing = self.overloads.get(tuple(args))
                 if existing is not None:
                     return existing.entry_point
                 flags = self._compiler.target_flags()
-                key = args, flags.cache_key()
                 # Try to load from disk cache
                 cres = self._cache.load_overload(sig, self.targetctx,
                                                  flags=flags)
@@ -923,7 +909,6 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
                         self.targetctx.insert_user_function(cres.entry_point,
                                                             cres.fndesc,
                                                             [cres.library])
-                    self._specialized[key] = cres
                     self.add_overload(cres)
                     return cres.entry_point
 
@@ -942,21 +927,9 @@ class Dispatcher(serialize.ReduceMixin, _MemoMixin, _DispatcherBase):
                             return self._compiler.fold_argument_types(args,
                                                                       kws)[1]
                         raise e.bind_fold_arguments(folded)
-                    self._specialized[key] = cres
                     self.add_overload(cres)
                 self._cache.save_overload(sig, cres, flags=flags)
                 return cres.entry_point
-
-    def get_overload(self, sig):
-        """
-        Return the compiled function for the given signature, specialized for
-        the flags in effect.
-        """
-        args, return_type = sigutils.normalize_signature(sig)
-        args = tuple(args)
-        key = args, self._compiler.current_flags().cache_key()
-        cres = self._specialized.get(key) or self.overloads[args]
-        return cres.entry_point
 
     def get_compile_result(self, sig):
         """Compile (if needed) and return the compilation result with the

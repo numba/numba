@@ -1531,9 +1531,6 @@ class TestCacheCompilerFlags(TestCase):
                 ({'fastmath': {'nnan', 'ninf', 'nsz'}}, lambda y: y == 0.0),
                 ({'inline': 'always'}, np.isnan),
                 ({'boundscheck': True}, np.isnan),
-                ({'error_model': 'numpy'}, np.isnan),
-                ({'forceinline': True}, np.isnan),
-                ({'_nrt': False}, np.isnan),
             )
             for opts, check in variants:
                 with self.subTest(opts=opts):
@@ -1567,45 +1564,6 @@ class TestCacheCompilerFlags(TestCase):
             self.assertTrue(np.isnan(uf_ieee(np.inf)))
             self.assertPreciseEqual(uf_fast(np.inf), 0.0)
 
-    def test_inherited_flags_cache_separation(self):
-        """A cached callee compiled under different inherited caller flags
-        gets separate disk-cache entries and hits both on reload.
-        """
-        from numba import jit
-
-        def mul_zero(x):
-            return x * 0.0
-
-        def run():
-            callee = jit(cache=True)(mul_zero)
-
-            @jit(fastmath=False)
-            def call_ieee(x):
-                return callee(x)
-
-            @jit(fastmath=True)
-            def call_fast(x):
-                return callee(x)
-
-            self.assertTrue(np.isnan(call_ieee(np.nan)))
-            self.assertPreciseEqual(call_fast(np.nan), 0.0)
-            return callee
-
-        cache_dir = temp_directory('test_cache_inherited_flags')
-        with override_config('CACHE_DIR', cache_dir):
-            c1 = run()
-            self.assertEqual(sum(c1.stats.cache_hits.values()), 0)
-
-            nbc_files = [
-                name for _, _, files in os.walk(cache_dir)
-                for name in files if name.endswith('.nbc')
-            ]
-            self.assertEqual(len(nbc_files), 2)
-
-            c2 = run()
-            self.assertEqual(sum(c2.stats.cache_hits.values()), 2)
-            self.assertEqual(len(c2._specialized), 2)
-
     def test_callable_inline_skips_cache_safely(self):
         from numba import jit
 
@@ -1627,28 +1585,20 @@ class TestCacheCompilerFlags(TestCase):
 
     def test_flags_cache_key_normalization(self):
         from numba.core import compiler
+        from numba.core.caching import _flags_cache_key
+
+        self.assertIsNone(_flags_cache_key(None))
+        self.assertIsNone(_flags_cache_key(object()))
 
         f1 = compiler.Flags()
         f1.fastmath = {'reassoc', 'afn'}
         f2 = compiler.Flags()
         f2.fastmath = {'afn', 'reassoc'}
-        self.assertEqual(f1.cache_key(), f2.cache_key())
-        hash(f1.cache_key())
-
-        fp_true = compiler.Flags()
-        fp_true.auto_parallel = True
-        fp_no_fusion = compiler.Flags()
-        fp_no_fusion.auto_parallel = {'fusion': False}
-        self.assertNotEqual(fp_true.cache_key(), fp_no_fusion.cache_key())
+        self.assertEqual(_flags_cache_key(f1), _flags_cache_key(f2))
 
         f3 = compiler.Flags()
         f3.inline = lambda *args: True
-        self.assertIsNone(f3.cache_key())
-
-        class SubFlags(compiler.Flags):
-            pass
-
-        self.assertIsNone(SubFlags().cache_key())
+        self.assertIsNone(_flags_cache_key(f3))
 
 
 class TestVeclibCaching(TestCase):

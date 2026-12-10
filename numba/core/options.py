@@ -1,7 +1,6 @@
 """
 Target Options
 """
-import functools
 import operator
 
 from numba.core import config, utils
@@ -43,15 +42,15 @@ class TargetOptions:
         opt.finalize(flags, options)
         return flags
 
-    @classmethod
-    @functools.cache
-    def _mappings(cls):
-        # Find all Mapping instances in the class
-        return {k: v for k in dir(cls)
-                if isinstance(v := getattr(cls, k), cls.Mapping)}
-
     def _apply(self, flags, options):
-        mappings = self._mappings()
+        # Find all Mapping instances in the class
+        mappings = {}
+        cls = type(self)
+        for k in dir(cls):
+            v = getattr(cls, k)
+            if isinstance(v, cls.Mapping):
+                mappings[k] = v
+
         used = set()
         for k, mapping in mappings.items():
             if k in options:

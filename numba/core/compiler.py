@@ -179,38 +179,22 @@ detail""",
         if type(self) is not Flags:
             return None
         items = []
-        values = self._values
-        for item in _DEFAULT_FLAG_CACHE_ITEMS:
-            name, norm = item
-            if name in values:
-                norm = _normalize_flag_value(values[name])
-                item = name, norm
-            if norm is _UNCACHEABLE_FLAG:
+        for name in sorted(self.options):
+            value = getattr(self, name)
+            if value is None or type(value) in (bool, int, str):
+                norm = value
+            elif type(value) is cpu.FastMathOptions:
+                norm = tuple(sorted(value.flags))
+            elif type(value) is cpu.ParallelOptions:
+                norm = tuple(sorted(value._get_values().items()))
+            elif type(value) is cpu.InlineOptions:
+                if value.has_cost_model:
+                    return None
+                norm = value.value
+            else:
                 return None
-            items.append(item)
+            items.append((name, norm))
         return tuple(items)
-
-
-_UNCACHEABLE_FLAG = object()
-
-
-def _normalize_flag_value(value):
-    value_type = type(value)
-    if value is None or value_type in (bool, int, str):
-        return value
-    if value_type is cpu.FastMathOptions:
-        return tuple(sorted(value.flags))
-    if value_type is cpu.ParallelOptions:
-        return tuple(sorted(value._get_values().items()))
-    if value_type is cpu.InlineOptions and not value.has_cost_model:
-        return value.value
-    return _UNCACHEABLE_FLAG
-
-
-_DEFAULT_FLAG_CACHE_ITEMS = tuple(
-    (name, _normalize_flag_value(option.default))
-    for name, option in sorted(Flags.options.items())
-)
 
 
 DEFAULT_FLAGS = Flags()

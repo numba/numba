@@ -1186,36 +1186,5 @@ class TestVectorizeDifferentTargets(unittest.TestCase):
         custom_vectorize_2(add)
 
 
-class TestFlagSpecialization(TestCase):
-
-    def test_inherited_flags_specialize_per_caller(self):
-        """A callee inherits error_model from its caller: 1.0 / 0.0 returns
-        inf under 'numpy' and raises ZeroDivisionError under 'python'.
-        Calling in A -> B -> A order ensures both specializations are kept and
-        the 3rd caller selects A instead of reusing B, then recompile() resets
-        them.
-        """
-        @jit
-        def div(a, b):
-            return a / b
-
-        def call(a, b):
-            return div(a, b)
-
-        self.assertEqual(jit(error_model='numpy')(call)(1.0, 0.0), np.inf)
-        with self.assertRaises(ZeroDivisionError):
-            jit(error_model='python')(call)(1.0, 0.0)
-        self.assertEqual(jit(error_model='numpy')(call)(1.0, 0.0), np.inf)
-        with self.assertRaises(ZeroDivisionError):
-            jit(error_model='python')(call)(1.0, 0.0)
-
-        # expect one signature, two flag-specific specializations (numpy and python).
-        self.assertEqual(len(div.signatures), 1)
-        self.assertEqual(len(div._specialized), 2)
-        # reset, recompile once with default flags, expect 1 specialization after
-        div.recompile()
-        self.assertEqual(len(div._specialized), 1)
-
-
 if __name__ == '__main__':
     unittest.main()
