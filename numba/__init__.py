@@ -191,6 +191,14 @@ def _ensure_llvm():
 
     check_jit_execution()
 
+    # Do not let LLVM classify a byte-wise getelementptr with a runtime stride
+    # (see cgutils.get_item_pointer2) as a symbolic-stride access: LLVM then
+    # only vectorizes a `stride == 1` version and leaves real strided arrays
+    # scalar. Ref: llvm/lib/Analysis/LoopAccessAnalysis.cpp
+    # (EnableMemAccessVersioning / getStrideFromPointer /
+    # replaceSymbolicStrideSCEV).
+    llvmlite.binding.set_option("numba", "-enable-mem-access-versioning=false")
+
 
 def _try_enable_svml():
     """

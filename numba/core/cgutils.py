@@ -788,6 +788,11 @@ def get_item_pointer2(context, builder, data, shape, strides, layout, inds,
         return ptr
     else:
         # Any layout
+        # Byte-wise GEP. LLVM's symbolic-stride versioning is disabled (see
+        # numba/__init__.py) so this strided walk is widened for the actual
+        # runtime stride instead of being gated behind a `stride == 1` check.
+        # Ref: llvm/lib/Analysis/LoopAccessAnalysis.cpp
+        # (EnableMemAccessVersioning / getStrideFromPointer).
         dimoffs = [builder.mul(s, i) for s, i in zip(strides, indices)]
         offset = functools.reduce(builder.add, dimoffs)
         return pointer_add(builder, data, offset)
