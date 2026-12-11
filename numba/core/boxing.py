@@ -630,28 +630,49 @@ def _python_list_to_native(typ, obj, c, size, listptr, errorptr):
     """
     Construct a new native list from a Python list.
     """
-    def check_element_type(nth, itemobj, expected_typobj):
-        typobj = nth.typeof(itemobj)
-        # Check if *typobj* is NULL
-        with c.builder.if_then(
-                cgutils.is_null(c.builder, typobj),
-                likely=False,
-                ):
-            c.builder.store(cgutils.true_bit, errorptr)
-            loop.do_break()
-        # Mandate that objects all have the same exact type
-        type_mismatch = c.builder.icmp_signed('!=', typobj, expected_typobj)
+    is_optional = isinstance(typ.dtype, types.Optional)
 
-        with c.builder.if_then(type_mismatch, likely=False):
-            c.builder.store(cgutils.true_bit, errorptr)
-            c.pyapi.err_format(
-                "PyExc_TypeError",
-                "can't unbox heterogeneous list: %S != %S",
-                expected_typobj, typobj,
-                )
-            c.pyapi.decref(typobj)
-            loop.do_break()
-        c.pyapi.decref(typobj)
+    def check_element_type(nth, itemobj, expected_typobj_ptr):
+        def check():
+            typobj = nth.typeof(itemobj)
+            # Check if *typobj* is NULL
+            with c.builder.if_then(
+                    cgutils.is_null(c.builder, typobj),
+                    likely=False,
+                    ):
+                c.builder.store(cgutils.true_bit, errorptr)
+                loop.do_break()
+            expected_typobj = c.builder.load(expected_typobj_ptr)
+            with c.builder.if_else(
+                    cgutils.is_null(c.builder, expected_typobj),
+                    likely=False,
+                    ) as (if_first, if_not_first):
+                with if_first:
+                    c.builder.store(typobj, expected_typobj_ptr)
+                with if_not_first:
+                    # Mandate that objects all have the same exact type
+                    type_mismatch = c.builder.icmp_signed(
+                        '!=', typobj, expected_typobj
+                    )
+                    with c.builder.if_then(type_mismatch, likely=False):
+                        c.builder.store(cgutils.true_bit, errorptr)
+                        c.pyapi.err_format(
+                            "PyExc_TypeError",
+                            "can't unbox heterogeneous list: %S != %S",
+                            expected_typobj, typobj,
+                            )
+                        c.pyapi.decref(typobj)
+                        loop.do_break()
+                    c.pyapi.decref(typobj)
+
+        if is_optional:
+            is_not_none = c.builder.icmp_signed(
+                '!=', itemobj, c.pyapi.borrow_none()
+            )
+            with c.builder.if_then(is_not_none, likely=True):
+                check()
+        else:
+            check()
 
     # Allocate a new native list
     ok, list = listobj.ListInstance.allocate_ex(c.context, c.builder, typ, size)
@@ -663,11 +684,12 @@ def _python_list_to_native(typ, obj, c, size, listptr, errorptr):
                                    likely=True):
                 # Traverse Python list and unbox objects into native list
                 with _NumbaTypeHelper(c) as nth:
-                    # Note: *expected_typobj* can't be NULL
-                    expected_typobj = nth.typeof(c.pyapi.list_getitem(obj, zero))
+                    expected_typobj_ptr = cgutils.alloca_once_value(
+                        c.builder, c.pyapi.get_null_object()
+                    )
                     with cgutils.for_range(c.builder, size) as loop:
                         itemobj = c.pyapi.list_getitem(obj, loop.index)
-                        check_element_type(nth, itemobj, expected_typobj)
+                        check_element_type(nth, itemobj, expected_typobj_ptr)
                         # XXX we don't call native cleanup for each
                         # list element, since that would require keeping
                         # of which unboxings have been successful.
@@ -677,7 +699,11 @@ def _python_list_to_native(typ, obj, c, size, listptr, errorptr):
                             loop.do_break()
                         # The reference is borrowed so incref=False
                         list.setitem(loop.index, native.value, incref=False)
-                    c.pyapi.decref(expected_typobj)
+                    expected_typobj = c.builder.load(expected_typobj_ptr)
+                    with c.builder.if_then(
+                            cgutils.is_not_null(c.builder, expected_typobj),
+                            likely=True):
+                        c.pyapi.decref(expected_typobj)
             if typ.reflected:
                 list.parent = obj
             # Stuff meminfo pointer into the Python object for
