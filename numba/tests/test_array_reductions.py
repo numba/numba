@@ -1512,6 +1512,23 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
                 a[:4] = a[-1]
                 check(a)
 
+    def test_nanmin_nanmax_complex_partial_nan(self):
+        pyfuncs = array_nanmin, array_nanmax
+        nan = np.nan
+        arrays = [
+            [1 + 2j, complex(0, nan), 3j],
+            [1 + 2j, complex(5, nan)],
+            [complex(5, nan), 1 + 2j],
+            [complex(nan, 1), 2 + 0j],
+            [complex(0, nan), complex(nan, 0), 4j],
+        ]
+        for pyfunc in pyfuncs:
+            cfunc = jit(nopython=True)(pyfunc)
+            for dtype in (np.complex64, np.complex128):
+                for arr in arrays:
+                    a = np.array(arr, dtype=dtype)
+                    self.assertPreciseEqual(pyfunc(a), cfunc(a))
+
     def test_nanmin_nanmax_non_array_inputs(self):
         pyfuncs = array_nanmin, array_nanmax
 
