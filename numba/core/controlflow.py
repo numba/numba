@@ -431,26 +431,25 @@ class CFGraph(object):
             back_edges = self._back_edges
         if entry_point is None:
             entry_point = self._entry_point
-        seen = set([])
+        seen = set()
         postorder = []
-
-        seen.add(entry_point)
         stack = [(entry_point, False)]  # (node, children_pushed)
 
         while stack:
             node, children_pushed = stack.pop()
 
             if children_pushed:
-                postorder.append(node) # children done → record in postorder
+                postorder.append(node)
                 continue
 
-            # Push node back as a "record me later" marker, then push children.
-            # When we pop node again, children_pushed=True and we just record
-            # it.
+            # A pending sibling can also be reached through a cross edge.
+            # Mark a node seen only when its traversal actually starts.
+            if node in seen:
+                continue
+            seen.add(node)
             stack.append((node, True))
             for child in succs[node]:
                 if (node, child) not in back_edges and child not in seen:
-                    seen.add(child)
                     stack.append((child, False))
 
         return postorder

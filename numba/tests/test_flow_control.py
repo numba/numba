@@ -622,6 +622,62 @@ class TestCFGraph(TestCase):
                       ([0, 6, 10, 13, 19, 26], [0, 6, 10, 13, 26, 19],
                        [0, 10, 13, 19, 26, 6], [0, 10, 13, 26, 19, 6]))
 
+    def check_topo_edges(self, graph, edges):
+        order = graph.topo_order()
+        self.assertCountEqual(order, graph.nodes())
+        positions = {node: i for i, node in enumerate(order)}
+        for src, dest in edges:
+            self.assertLess(positions[src], positions[dest], (src, dest))
+
+    def test_topo_order_cross_edge(self):
+        graph = self.from_adj_list({0: [1, 2], 1: [], 2: [1]})
+        graph.set_entry_point(0)
+        graph.process()
+
+        self.check_topo_edges(graph, [(0, 1), (0, 2), (2, 1)])
+        self.assertEqual(graph.descendents(0), {1, 2})
+        self.assertEqual(graph.descendents(2), {1})
+
+        graph = self.from_adj_list({0: [1, 2], 1: [2], 2: []})
+        graph.set_entry_point(0)
+        graph.process()
+
+        self.check_topo_edges(graph, [(0, 1), (0, 2), (1, 2)])
+        self.assertEqual(graph.descendents(0), {1, 2})
+        self.assertEqual(graph.descendents(1), {2})
+
+    def test_topo_order_diamond_with_cross_edges(self):
+        adjacency = {0: [1, 2], 1: [3, 4], 2: [1, 3], 3: [4], 4: []}
+        graph = self.from_adj_list(adjacency)
+        graph.set_entry_point(0)
+        graph.process()
+
+        edges = [(src, dest) for src in adjacency for dest in adjacency[src]]
+        self.check_topo_edges(graph, edges)
+        self.assertEqual(graph.descendents(0), {1, 2, 3, 4})
+        self.assertEqual(graph.descendents(2), {1, 3, 4})
+        self.assertEqual(graph.descendents(3), {4})
+
+    def test_topo_order_with_back_edges(self):
+        graph = self.from_adj_list({0: [1], 1: [1, 2], 2: [1, 3], 3: []})
+        graph.set_entry_point(0)
+        graph.process()
+
+        self.check_topo_edges(graph, [(0, 1), (1, 2), (2, 3)])
+        self.assertEqual(graph.loops()[1].body, {1, 2})
+        self.assertEqual(graph.descendents(1), {2, 3})
+        self.assertEqual(graph.descendents(2), {3})
+
+    def test_topo_order_deep_chain(self):
+        size = 2001
+        adjacency = {node: [node + 1] for node in range(size - 1)}
+        adjacency[size - 1] = []
+        graph = self.from_adj_list(adjacency)
+        graph.set_entry_point(0)
+        graph.process()
+
+        self.assertEqual(graph.topo_order(), list(range(size)))
+
     def test_topo_sort(self):
         def check_topo_sort(nodes, expected):
             self.assertIn(list(g.topo_sort(nodes)), expected)
