@@ -55,6 +55,18 @@ def star_defaults(x, y=2, *z):
     return x, y, z
 
 
+def kwonly_defaults(x=1, *, y=2, z):
+    return x, y, z
+
+
+def star_kwonly(x, *y, z=3):
+    return x, y, z
+
+
+def posonly_defaults(x, y=2, /, z=3):
+    return x, y, z
+
+
 def generated_usecase(x, y=5):
     if isinstance(x, types.Complex):
         def impl(x, y):
@@ -623,6 +635,34 @@ class TestSignatureHandling(BaseTest):
             f(y=6, z=7)
         self.assertIn("missing argument 'x'", str(cm.exception))
 
+        # Keyword-only arguments, with __kwdefaults__ (gh-5655)
+        f, check = self.compile_func(kwonly_defaults)
+        check(z=3)
+        check(4, z=3)
+        check(4, y=5, z=3)
+        check(z=3, y=5, x=4)
+        with self.assertRaises(TypeError) as cm:
+            f(4, 5, z=3)
+        self.assertIn("too many positional arguments: expected at most 1, "
+                      "got 2", str(cm.exception))
+        with self.assertRaises(TypeError) as cm:
+            f(4, y=5)
+        self.assertIn("missing argument 'z'", str(cm.exception))
+
+        # Positional-only arguments
+        f, check = self.compile_func(posonly_defaults)
+        check(1)
+        check(1, 5)
+        check(1, z=6)
+        check(1, 5, 6)
+        with self.assertRaises(TypeError) as cm:
+            f(1, y=5)
+        self.assertIn("positional-only arguments passed as keyword "
+                      "arguments: 'y'", str(cm.exception))
+        with self.assertRaises(TypeError) as cm:
+            f(x=1)
+        self.assertIn("missing argument 'x'", str(cm.exception))
+
     def test_star_args(self):
         """
         Test a compiled function with starargs in the signature.
@@ -638,13 +678,29 @@ class TestSignatureHandling(BaseTest):
         check(4, y=5)
         with self.assertRaises(TypeError) as cm:
             f(4, 5, y=6)
-        self.assertIn("some keyword arguments unexpected", str(cm.exception))
+        self.assertIn("multiple values for argument 'y'", str(cm.exception))
         with self.assertRaises(TypeError) as cm:
             f(4, 5, z=6)
-        self.assertIn("some keyword arguments unexpected", str(cm.exception))
+        self.assertIn("unexpected keyword argument 'z'", str(cm.exception))
         with self.assertRaises(TypeError) as cm:
             f(4, x=6)
-        self.assertIn("some keyword arguments unexpected", str(cm.exception))
+        self.assertIn("multiple values for argument 'x'", str(cm.exception))
+
+        # Keyword-only arguments after the stararg
+        f, check = self.compile_func(star_kwonly)
+        check(4)
+        check(4, 5, 6)
+        check(4, z=7)
+        check(4, 5, 6, z=7)
+        check(x=4, z=7)
+        with self.assertRaises(TypeError) as cm:
+            f(4, 5, 6, x=7, z=8)
+        self.assertIn("multiple values for argument 'x'", str(cm.exception))
+
+        with self.assertRaises(errors.UnsupportedError) as cm:
+            jit(**self.jit_args)(lambda x, **kw: x)
+        self.assertIn("VAR_KEYWORD (e.g. **kwargs) is unsupported",
+                      str(cm.exception))
 
 
 class TestSignatureHandlingObjectMode(TestSignatureHandling):

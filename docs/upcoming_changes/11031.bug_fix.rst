@@ -1,0 +1,7 @@
+Fix argument binding for keyword-only and positional-only parameters
+--------------------------------------------------------------------
+
+``@jit`` functions now bind arguments like Python:
+keyword-only parameters can no longer be passed positionally,
+their defaults (``__kwdefaults__``) are respected,
+and positional-only parameters can no longer be passed by keyword.

@@ -857,6 +857,11 @@ class TestFoldArguments(unittest.TestCase):
                 args=[],
                 kws=dict(a='arg.a'),
             ),
+            dict(
+                func=lambda a, *, b, c: None,
+                args=['arg.a'],
+                kws=dict(b='arg.b', c='arg.c'),
+            ),
         ]
         for case in cases:
             with self.subTest(**case):
