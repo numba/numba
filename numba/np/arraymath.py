@@ -1931,6 +1931,9 @@ def np_nansum(a):
 @overload(np.nanprod)
 def np_nanprod(a):
     if not isinstance(a, types.Array):
+        if isinstance(a, (types.Number, types.Boolean)):
+            acc_ty = get_accumulator_type(a)
+            return make_scalar_reduction_impl(a, acc_ty)
         return
     acc_ty = get_accumulator_type(a.dtype)
     one = get_accumulator(as_dtype(acc_ty), 1)
