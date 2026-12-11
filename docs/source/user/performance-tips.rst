@@ -239,19 +239,46 @@ supported libraries for the current platform in order and falls back to
 | Other          | ``NoLibrary``                            |
 +----------------+------------------------------------------+
 
-.. note::
-
-   Full x86 ``libmvec`` mappings (including ``tan``) require
-   `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
-   or newer.
-
 To request a specific library or disable vector math library selection, set
 ``NUMBA_VECLIB`` before importing Numba. For example::
 
     NUMBA_VECLIB=accelerate python example.py
+    NUMBA_VECLIB=svml python example.py
     NUMBA_VECLIB=NoLibrary python example.py
 
-See the :envvar:`NUMBA_VECLIB` reference for platform support and errors.
+See the :envvar:`NUMBA_VECLIB` reference for accepted values and error behavior.
+
+Library requirements and installation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``darwin_libsystem_m`` and ``accelerate``
+    Built into macOS arm64.
+
+``libmvec``
+    Included with glibc on supported Linux platforms. Full symbol coverage
+    requires at least
+    `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
+    on x86_64 or
+    `glibc 2.40 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/aarch64/libmvec.abilist>`_
+    on aarch64.
+
+``svml``
+    Install ``intel-cmplr-lib-rt`` from conda or
+    `PyPI <https://pypi.org/project/intel-cmplr-lib-rt/>`_. Numba must be able
+    to find and load ``libsvml.so``.
+
+``sleefgnuabi``
+    Install ``sleef`` from ``defaults`` or ``conda-forge``, or use your OS
+    package manager (e.g. ``sleef-gnuabi``). See `SLEEF <https://sleef.org/>`_.
+
+``armpl``
+    Install `Arm Performance Libraries <https://developer.arm.com/tools-and-software/arm-performance-libraries>`_
+    using Arm's apt, RPM, or tarball installer, or 
+    ``conda install -c defaults armpl``.
+
+``amdlibm``
+    Install `AMD AOCL-LibM <https://github.com/amd/aocl-libm-ose>`_ and make
+    its library directory discoverable (e.g. via ``LD_LIBRARY_PATH``).
 
 Linear algebra
 --------------

@@ -372,18 +372,8 @@ Compilation options
    * A library name explicitly selects that library. Names are case-sensitive
      and must be supported for the current platform and architecture.
 
-   Currently, macOS arm64 supports ``darwin_libsystem_m`` and ``accelerate``,
-   which ``auto`` tries in that order. Linux x86_64 supports ``libmvec``,
-   ``svml``, and ``amdlibm``. Linux aarch64 supports ``libmvec``,
-   ``sleefgnuabi``, and ``armpl``. On other platforms, ``auto`` selects
-   ``NoLibrary``. Full x86 ``libmvec`` mappings (including ``tan``) require
-   `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
-   or newer.
-
-   On Linux x86_64, selecting ``svml`` requires a compatible ``libsvml.so``
-   that Numba can find and load. The ``intel-cmplr-lib-rt`` conda package is
-   one way to obtain it. Set ``NUMBA_VECLIB=svml`` before importing Numba and
-   opt in with ``@jit(enable_veclib=True)``.
+   See the vector math libraries section in :ref:`performance-tips` for
+   supported libraries, platform requirements, and the ``auto`` search order.
 
    Numba checks that a library exports the symbols LLVM may use before selecting
    it. A discovered library may be rejected if it lacks required symbols.
