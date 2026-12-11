@@ -1,2 +1,2 @@
-pyrefly==1.5.2
+pyrefly==1.5.3
 types-cffi
