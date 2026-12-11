@@ -1179,7 +1179,18 @@ def array_argmin_impl_generic(arry):
 @overload(np.argmin)
 @overload_method(types.Array, "argmin")
 def array_argmin(a, axis=None):
-    if isinstance(a.dtype, (npy_types.NPDatetime, npy_types.NPTimedelta)):
+    # handle scalars and non-array before checking the array type
+    if isinstance(a, (types.Integer, types.Boolean, types.Float,
+                      types.Complex, types.NPTimedelta, types.NPDatetime)):
+        def array_argmin_impl_scalar(a, axis=None):
+            if axis is not None:
+                if check_is_integer(axis, "axis") and axis not in (0,-1):
+                    raise ValueError("axis is out of bounds")
+            return np.int64(0)
+        return array_argmin_impl_scalar
+    elif not isinstance(a, types.Array):
+        return
+    elif isinstance(a.dtype, (types.NPDatetime, types.NPTimedelta)):
         flatten_impl = array_argmin_impl_datetime
     elif isinstance(a.dtype, types.Float):
         flatten_impl = array_argmin_impl_float
