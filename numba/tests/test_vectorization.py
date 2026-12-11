@@ -29,6 +29,12 @@ _skylake_env = {
     "NUMBA_CPU_FEATURES": "",
 }
 
+# Pin the NEON ABI even when the host supports SVE.
+_generic_env = {
+    "NUMBA_CPU_NAME": "generic",
+    "NUMBA_CPU_FEATURES": "",
+}
+
 
 @unittest.skipIf(platform.machine() != 'x86_64', 'x86_64 only test')
 class TestVectorization(TestCase):
@@ -162,7 +168,8 @@ class TestVectorLibraryIntegration(TestCase):
 
     @linux_aarch64_only
     @_needs_veclib('libmvec')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'libmvec'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_generic_env, 'NUMBA_VECLIB': 'libmvec'})
     def test_libmvec_aarch64_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, '_ZGVnN4v_sinf'), (np.float64, '_ZGVnN2v_sin')),
@@ -170,7 +177,8 @@ class TestVectorLibraryIntegration(TestCase):
 
     @linux_aarch64_only
     @_needs_veclib('sleefgnuabi')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'sleefgnuabi'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_generic_env, 'NUMBA_VECLIB': 'sleefgnuabi'})
     def test_sleefgnuabi_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, '_ZGVnN4v_sinf'), (np.float64, '_ZGVnN2v_sin')),
@@ -178,7 +186,8 @@ class TestVectorLibraryIntegration(TestCase):
 
     @linux_aarch64_only
     @_needs_veclib('armpl')
-    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'armpl'})
+    @TestCase.run_test_in_subprocess(
+        envvars={**_generic_env, 'NUMBA_VECLIB': 'armpl'})
     def test_armpl_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, 'armpl_vsinq_f32'), (np.float64, 'armpl_vsinq_f64')),
