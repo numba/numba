@@ -217,8 +217,10 @@ vary with target operating system and hardware. The following lists them all
   * ``pyyaml`` - permits the use of a ``.numba_config.yaml``
     file for storing per project configuration options
   * ``colorama`` - makes error message highlighting work
-  * ``intel-cmplr-lib-rt`` - allows Numba to use Intel SVML for extra
-    performance
+  * ``intel-cmplr-lib-rt`` - provides the Intel SVML runtime on Linux x86_64.
+    Installing the package alone does not enable per-function SVML. Set
+    ``NUMBA_VECLIB=svml`` before importing Numba and opt in with
+    ``@jit(enable_veclib=True)``. See :envvar:`NUMBA_VECLIB`.
   * ``pygments`` - for "pretty" type annotation
   * ``gdb`` as an executable on the ``$PATH`` - if you would like to use the gdb
     support

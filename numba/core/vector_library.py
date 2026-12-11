@@ -19,6 +19,10 @@ _LIBRARIES = {
     'darwin_libsystem_m': 'System',
     'accelerate': 'Accelerate',
     'svml': 'svml',
+    'libmvec': 'mvec',
+    'amdlibm': 'amdlibm',
+    'sleefgnuabi': 'sleefgnuabi',
+    'armpl': 'armpl_lp64',
 }
 
 
@@ -28,10 +32,10 @@ _LIBRARIES = {
 # here for the current platform.
 _PLATFORM_VECTOR_LIBRARIES = {
     ('darwin', 'arm64'): ('darwin_libsystem_m', 'accelerate'),
+    ('linux', 'x86_64'): ('libmvec', 'svml', 'amdlibm'),
+    ('linux', 'amd64'): ('libmvec', 'svml', 'amdlibm'),
+    ('linux', 'aarch64'): ('libmvec', 'sleefgnuabi', 'armpl'),
     # TODO: add support for other supported platform libraries and test.
-    # ('linux', 'x86_64'): ('libmvec', 'svml', 'amdlibm'),
-    # ('linux', 'amd64'): ('libmvec', 'svml', 'amdlibm'),
-    # ('linux', 'aarch64'): ('libmvec', 'sleefgnuabi', 'armpl'),
     # ('linux', 'riscv64'): ('sleefgnuabi',),
     # ('linux', 'ppc64le'): ('massv',),
     # ('win32', 'x86_64'): ('svml',),
@@ -44,8 +48,31 @@ def _candidates():
         (sys.platform, platform.machine().lower()), ())
 
 
+def _libmvec_symbols():
+    functions = 'sin cos tan exp log'.split()
+    machine = platform.machine().lower()
+    if machine in ('x86_64', 'amd64'):
+        symbols = []
+        for name in functions:
+            symbols.extend((f'_ZGVbN2v_{name}', f'_ZGVdN4v_{name}',
+                            f'_ZGVbN4v_{name}f', f'_ZGVdN8v_{name}f'))
+        symbols.extend(('_ZGVbN2vv_pow', '_ZGVdN4vv_pow',
+                        '_ZGVbN4vv_powf', '_ZGVdN8vv_powf'))
+        return tuple(symbols)
+    symbols = []
+    for name in functions:
+        symbols.extend((f'_ZGVnN2v_{name}', f'_ZGVnN2v_{name}f',
+                        f'_ZGVnN4v_{name}f'))
+    symbols.extend(('_ZGVnN2vv_pow', '_ZGVnN2vv_powf', '_ZGVnN4vv_powf'))
+    return tuple(symbols)
+
+
 def _symbols(vector_library):
-    """Return the expected LLVM vector ABI symbols for a vector_library."""
+    """Return the expected LLVM vector ABI symbols for a vector_library.
+
+    LLVM vector function mappings (VecFuncs.def):
+    https://github.com/llvm/llvm-project/blob/4434dabb69916856b824f68a64b029c67175e532/llvm/include/llvm/Analysis/VecFuncs.def
+    """
     if vector_library == 'svml':
         functions = 'sin cos tan pow exp exp2 log log2 log10 sqrt'.split()
         return tuple(f'__svml_{name}{suffix}' for name in functions
@@ -55,10 +82,28 @@ def _symbols(vector_library):
                      'sin cos tan asin acos atan atan2 sinh cosh tanh '
                      'asinh acosh atanh').split()
         return tuple(f'v{name}f' for name in functions)
-    functions = ('exp acos asin atan atan2 cos sin tan cbrt erf pow '
-                 'sinh cosh tanh asinh acosh atanh').split()
-    return tuple(f'_simd_{name}_{suffix}' for name in functions
-                 for suffix in ('d2', 'f4'))
+    if vector_library == 'darwin_libsystem_m':
+        functions = ('exp acos asin atan atan2 cos sin tan cbrt erf pow '
+                     'sinh cosh tanh asinh acosh atanh').split()
+        return tuple(f'_simd_{name}_{suffix}' for name in functions
+                     for suffix in ('d2', 'f4'))
+    if vector_library == 'libmvec':
+        return _libmvec_symbols()
+    if vector_library == 'sleefgnuabi':
+        functions = 'sin cos tan exp log'.split()
+        symbols = [f'_ZGVnN2v_{name}' for name in functions]
+        symbols.extend(f'_ZGVnN4v_{name}f' for name in functions)
+        symbols.extend(('_ZGVnN2vv_pow', '_ZGVnN4vv_powf'))
+        return tuple(symbols)
+    if vector_library == 'amdlibm':
+        functions = 'sin cos tan exp exp2 log log2 log10 pow'.split()
+        return tuple(sym for name in functions
+                     for sym in (f'amd_vrd2_{name}', f'amd_vrs4_{name}f'))
+    if vector_library == 'armpl':
+        functions = 'sin cos tan exp log pow'.split()
+        return tuple(f'armpl_v{name}q_f64' for name in functions) + tuple(
+            f'armpl_v{name}q_f32' for name in functions)
+    raise ValueError(f"Unknown vector library {vector_library!r}")
 
 
 @functools.lru_cache(maxsize=None)

@@ -37,9 +37,6 @@ additional functionality:
 * ``colorama`` - enables support for color highlighting in backtraces/error
   messages.
 * ``pyyaml`` - enables configuration of Numba via a YAML config file.
-* ``intel-cmplr-lib-rt`` - allows the use of the Intel SVML (high performance
-  short vector math library, x86_64 only). Installation instructions are in the
-  :ref:`performance tips <intel-svml>`.
 
 Will Numba work for my code?
 ----------------------------
@@ -165,9 +162,33 @@ How fast is it?
 ---------------
 Assuming Numba can operate in ``nopython`` mode, or at least compile some loops,
 it will target compilation to your specific CPU. Speed up varies depending on
-application but can be one to two orders of magnitude. Numba has a
-:ref:`performance guide <performance-tips>` that covers common options for
-gaining extra performance.
+application but can be one to two orders of magnitude.
+
+Numba can also use platform vector math libraries in vectorized loops.
+Setting ``enable_veclib=True`` lets LLVM replace scalar math calls such as
+``sin``, ``cos``, and ``exp`` with calls to SIMD implementations provided by
+vector math libraries.
+
+For example::
+
+    import numpy as np
+    from numba import jit
+
+    @jit(enable_veclib=True)
+    def sine(x):
+        return np.sin(x)
+
+    x = np.linspace(0.0, 1.0, 1024)
+    print(sine(x)[:3])
+
+To use Intel SVML with this example on Linux x86_64, set
+``NUMBA_VECLIB=svml`` before importing Numba. The ``intel-cmplr-lib-rt`` conda
+package can provide the SVML runtime, but installing it alone does not select
+SVML for the example.
+
+See :ref:`vector-math-libraries` for supported platforms and library selection.
+The :ref:`performance guide <performance-tips>` also covers other ways to speed
+up your code.
 
 How does Numba work?
 --------------------

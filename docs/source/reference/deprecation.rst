@@ -267,3 +267,19 @@ Schedule
 - In a future version of Numba no less than 0.63: The built-in CUDA target will
   be removed, and use of the CUDA target in the absence of the ``numba-cuda``
   package will raise an error.
+
+.. _deprecation-automatic-svml:
+
+Deprecation of automatic Intel SVML
+===================================
+
+In Numba 0.69.0, automatic, process-wide Intel SVML activation at import time
+is deprecated in favor of per-function vector math library selection. Numba
+emits a ``NumbaDeprecationWarning`` when it enables the legacy path.
+:envvar:`NUMBA_DISABLE_INTEL_SVML` controls only that path.
+
+On Linux x86_64, to use SVML explicitly, set ``NUMBA_VECLIB=svml`` before
+importing Numba and compile the function with ``@jit(enable_veclib=True)``.
+Numba must be able to find and load a compatible SVML runtime. To disable both
+automatic SVML and per-function vector library selection, set
+``NUMBA_VECLIB=NoLibrary`` before importing Numba. See :envvar:`NUMBA_VECLIB`.
