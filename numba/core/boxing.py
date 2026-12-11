@@ -10,8 +10,6 @@ from numba.core.errors import NumbaNotImplementedError, TypingError
 from numba.core.typing.typeof import typeof, Purpose
 
 from numba.cpython import setobj, listobj
-from numba.np import numpy_support
-
 
 #
 # Scalar types
@@ -385,6 +383,8 @@ def unbox_string_literal(typ, obj, c):
 
 @box(types.Array)
 def box_array(typ, val, c):
+    from numba.np import numpy_support
+
     nativearycls = c.context.make_array(typ)
     nativeary = nativearycls(c.context, c.builder, value=val)
     if c.context.enable_nrt:
@@ -431,6 +431,7 @@ def unbox_array(typ, obj, c):
     """
     Convert a Numpy array object to a native array structure.
     """
+    from numba.np import numpy_support
     # This is necessary because unbox_buffer() does not work on some
     # dtypes, e.g. datetime64 and timedelta64.
     # TODO check matching dtype.
@@ -973,6 +974,7 @@ def unbox_generator(typ, obj, c):
 
 @box(types.NumberClass)
 def box_number_class(typ, val, c):
+    from numba.np import numpy_support
     np_dtype = numpy_support.as_dtype(typ.dtype)
     return c.pyapi.unserialize(c.pyapi.serialize_object(np_dtype))
 
