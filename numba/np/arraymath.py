@@ -579,7 +579,8 @@ def _np_func_builder(axis, funcfn):
                 def store_accumulator(val, ptr):
                     store_item(context, builder, sig.return_type, val, ptr)
 
-                iter_args = (context, builder, aryty, ary, (mask,), (res,))
+                iter_args = (context, builder, aryty, ary, (mask,), (res,),
+                             'K')
             else:
                 if funcfn is operator.imul:
                     identity = context.get_constant(ret_dtype, 1)
@@ -595,7 +596,7 @@ def _np_func_builder(axis, funcfn):
                 def store_accumulator(val, ptr):
                     builder.store(val, ptr)
 
-                iter_args = (context, builder, aryty, ary)
+                iter_args = (context, builder, aryty, ary, None, None, 'K')
 
             fnty = context.typing_context.resolve_value_type(funcfn)
             fn_sig = fnty.get_call_type(
