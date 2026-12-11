@@ -318,6 +318,16 @@ def int_sign_impl(context, builder, sig, args):
     return impl_ret_untracked(context, builder, sig.return_type, res)
 
 
+def uint_sign_impl(context, builder, sig, args):
+    """
+    np.sign(unsigned int)
+    """
+    [x] = args
+    nonzero = builder.icmp_unsigned('!=', x, Constant(x.type, 0))
+    res = builder.zext(nonzero, context.get_value_type(sig.return_type))
+    return impl_ret_untracked(context, builder, sig.return_type, res)
+
+
 def real_add_impl(context, builder, sig, args):
     res = builder.fadd(*args)
     return impl_ret_untracked(context, builder, sig.return_type, res)
