@@ -70,7 +70,7 @@ def _libmvec_symbols():
 def _symbols(vector_library):
     """Return the expected LLVM vector ABI symbols for a vector_library.
 
-    LLVM 22.1.0 vector function mappings (VecFuncs.def):
+    LLVM vector function mappings (VecFuncs.def):
     https://github.com/llvm/llvm-project/blob/4434dabb69916856b824f68a64b029c67175e532/llvm/include/llvm/Analysis/VecFuncs.def
     """
     if vector_library == 'svml':
