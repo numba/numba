@@ -593,7 +593,7 @@ def np_complex_sign_impl(context, builder, sig, args):
                 return z / abs
 
         res = context.compile_internal(builder, complex_sign, sig, args)
-        return impl_ret_untracked(context, builder, sig.return_type, res) 
+        return impl_ret_untracked(context, builder, sig.return_type, res)
     else:
         op = args[0]
         ty = sig.args[0]
@@ -1062,41 +1062,129 @@ def np_real_tanh_impl(context, builder, sig, args):
 
 
 def np_complex_tanh_impl(context, builder, sig, args):
-    # npymath does not provide complex tan functions. The code
-    # in funcs.inc.src for tanh is translated here...
+    # npymath does not provide complex tan functions.
     _check_arity_and_homogeneity(sig, args, 1)
 
     ty = sig.args[0]
     fty = ty.underlying_float
-    fsig1 = typing.signature(*[fty]*2)
-    ONE = context.get_constant(fty, 1.0)
-    x = context.make_complex(builder, ty, args[0])
-    out = context.make_complex(builder, ty)
+    fsig1 = typing.signature(*[fty] * 2)
+    fsig2 = typing.signature(fty, fty, fty)
 
+    ONE = context.get_constant(fty, 1.0)
+    FOUR = context.get_constant(fty, 4.0)
+    ZERO = context.get_constant(fty, 0.0)
+
+    x = context.make_complex(builder, ty, args[0])
     xr = x.real
     xi = x.imag
-    si = np_real_sin_impl(context, builder, fsig1, [xi])
-    ci = np_real_cos_impl(context, builder, fsig1, [xi])
-    shr = np_real_sinh_impl(context, builder, fsig1, [xr])
-    chr_ = np_real_cosh_impl(context, builder, fsig1, [xr])
-    rs = builder.fmul(ci, shr)
-    is_ = builder.fmul(si, chr_)
-    rc = builder.fmul(ci, chr_)
-    ic = builder.fmul(si, shr) # note: opposite sign from code in funcs.inc.src
-    sqr_rc = builder.fmul(rc, rc)
-    sqr_ic = builder.fmul(ic, ic)
-    d = builder.fadd(sqr_rc, sqr_ic)
-    inv_d = builder.fdiv(ONE, d)
-    rs_rc = builder.fmul(rs, rc)
-    is_ic = builder.fmul(is_, ic)
-    is_rc = builder.fmul(is_, rc)
-    rs_ic = builder.fmul(rs, ic)
-    numr = builder.fadd(rs_rc, is_ic)
-    numi = builder.fsub(is_rc, rs_ic)
-    out.real = builder.fmul(numr, inv_d)
-    out.imag = builder.fmul(numi, inv_d)
+
+    if fty == types.float32:
+        threshold = 11.0
+    else:
+        threshold = 22.0
+
+    THRESHOLD = context.get_constant(fty, threshold)
+
+    abs_x = _fabs(context, builder, xr)
+    is_large = builder.fcmp_ordered('>=', abs_x, THRESHOLD)
+
+    with builder.if_else(is_large) as (then, otherwise):
+        with then:
+            bb_large = builder.basic_block
+
+            # Stable formula for large real components.
+            real_large = builder.select(
+                builder.fcmp_ordered('>', xr, ZERO),
+                ONE,
+                builder.fsub(ZERO, ONE)
+            )
+
+            si = np_real_sin_impl(context, builder, fsig1, [xi])
+            ci = np_real_cos_impl(context, builder, fsig1, [xi])
+
+            exp_arg = builder.fsub(ZERO, abs_x)
+            exp_value = np_real_exp_impl(
+                context, builder, fsig1, [exp_arg]
+            )
+
+            imag_large = builder.fmul(FOUR, si)
+            imag_large = builder.fmul(imag_large, ci)
+            imag_large = builder.fmul(imag_large, exp_value)
+            imag_large = builder.fmul(imag_large, exp_value)
+
+            x_is_inf = builder.fcmp_ordered(
+                '==', abs_x, context.get_constant(fty, float('inf'))
+            )
+            sin_cos = builder.fmul(si, ci)
+            signed_zero = np_real_copysign_impl(
+                context, builder, fsig2, [ZERO, sin_cos]
+            )
+            y_is_inf = mathimpl.is_inf(builder, xi)
+            zero_with_y_sign = np_real_copysign_impl(
+                context, builder, fsig2, [ZERO, xi]
+            )
+            y_is_nan = builder.fcmp_unordered('uno', xi, xi)
+            y_is_nonfinite = builder.or_(y_is_inf, y_is_nan)
+
+            x_is_finite = builder.fcmp_ordered(
+                '<', abs_x, context.get_constant(fty, float('inf'))
+            )
+
+            needs_nan_real = builder.and_(x_is_finite, y_is_nonfinite)
+
+            real_large = builder.select(
+                needs_nan_real,
+                context.get_constant(fty, float('nan')),
+                real_large
+            )
+            signed_zero = builder.select(
+                y_is_inf, zero_with_y_sign, signed_zero
+            )
+            imag_large = builder.select(x_is_inf, signed_zero, imag_large)
+
+        with otherwise:
+            bb_normal = builder.basic_block
+
+            # Kahan's algorithm, matching NumPy's implementation.
+            t = np_real_tan_impl(context, builder, fsig1, [xi])
+            beta = builder.fadd(ONE, builder.fmul(t, t))
+
+            s = np_real_sinh_impl(context, builder, fsig1, [xr])
+            s_sq = builder.fmul(s, s)
+
+            rho_arg = builder.fadd(ONE, s_sq)
+            rho = np_real_sqrt_impl(context, builder, fsig1, [rho_arg])
+
+            denom = builder.fadd(
+                ONE,
+                builder.fmul(beta, s_sq)
+            )
+
+            real_num = builder.fmul(beta, rho)
+            real_num = builder.fmul(real_num, s)
+            real_normal = builder.fdiv(real_num, denom)
+
+            imag_normal = builder.fdiv(t, denom)
+            x_is_nan = builder.fcmp_unordered('uno', xr, xr)
+            y_is_zero = builder.fcmp_ordered('==', xi, ZERO)
+            preserve_zero = builder.and_(x_is_nan, y_is_zero)
+            imag_normal = builder.select(preserve_zero, xi, imag_normal)
+
+
+    real = builder.phi(ONE.type)
+    real.add_incoming(real_large, bb_large)
+    real.add_incoming(real_normal, bb_normal)
+
+    imag = builder.phi(ONE.type)
+    imag.add_incoming(imag_large, bb_large)
+    imag.add_incoming(imag_normal, bb_normal)
+
+    out = context.make_complex(builder, ty)
+    out.real = real
+    out.imag = imag
 
     return out._getvalue()
+
 
 
 ########################################################################
