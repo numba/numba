@@ -495,6 +495,7 @@ def get_ret_dtype_if_any(aryty, dtype):
             # For integers smaller than intp, use the pointer-sized
             # accumulator that matches the signedness of the input.
             ret_dtype = types.uintp if not ret_dtype.signed else types.intp
+        return ret_dtype
     else:
         return dtype.dtype
 

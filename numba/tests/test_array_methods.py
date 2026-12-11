@@ -1419,7 +1419,7 @@ class TestArrayMethods(MemoryLeakMixin, TestCase):
 
         unsigned_dtypes = [np.uint32, np.uint64, np.bool_]
 
-        for arr in self.gen_array_cases(signed_dtypes, unsigned_dtypes):
+        for arr in self.gen_sum_array_cases(signed_dtypes, unsigned_dtypes):
             for axis in (0, 1, 2):
                 if axis > len(arr.shape) - 1:
                     continue
