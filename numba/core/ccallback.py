@@ -61,12 +61,14 @@ class CFunc(object):
 
     @global_compiler_lock
     def compile(self):
+        flags = self._compiler.target_flags()
         # Try to load from cache
         cres = self._cache.load_overload(self._sig,
-                                         self._targetdescr.target_context)
+                                         self._targetdescr.target_context,
+                                         flags=flags)
         if cres is None:
-            cres = self._compile_uncached()
-            self._cache.save_overload(self._sig, cres)
+            cres = self._compile_uncached(flags=flags.copy())
+            self._cache.save_overload(self._sig, cres, flags=flags)
         else:
             self._cache_hits += 1
 
@@ -75,11 +77,11 @@ class CFunc(object):
         self._wrapper_address = self._library.get_pointer_to_function(
             self._wrapper_name)
 
-    def _compile_uncached(self):
+    def _compile_uncached(self, *, flags):
         sig = self._sig
 
         # Compile native function as well as cfunc wrapper
-        return self._compiler.compile(sig.args, sig.return_type)
+        return self._compiler.compile(sig.args, sig.return_type, flags=flags)
 
     @property
     def native_name(self):
