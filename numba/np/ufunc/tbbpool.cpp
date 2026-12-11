@@ -17,9 +17,14 @@ Implement parallel vectorize workqueue on top of Intel TBB.
 #include <string.h>
 #include <stdio.h>
 #include <thread>
+#ifndef _WIN32
+#include <mutex>
+#include <pthread.h>
+#include "../../pythoncapi_compat.h"
+#endif
 #include "workqueue.h"
 
-#include "gufunc_scheduler.h"
+#include "parallel_runtime.h"
 
 /* TBB 2021.6 is the minimum version */
 #if (TBB_INTERFACE_VERSION < 12060)
@@ -29,10 +34,9 @@ Implement parallel vectorize workqueue on top of Intel TBB.
 #define _DEBUG 0
 #define _TRACE_SPLIT 0
 
+#ifndef PYCC_PARALLEL
 static tbb::task_group *tg = NULL;
-
-static tbb::task_scheduler_handle tsh;
-static bool tsh_was_initialized = false;
+#endif
 
 #ifdef _MSC_VER
 #define THREAD_LOCAL(ty) __declspec(thread) ty
@@ -83,22 +87,7 @@ get_thread_id(void)
     }
 }
 
-// watch the arena, if it decides to create more threads/add threads into the
-// arena then make sure they get the right thread count
-class fix_tls_observer: public tbb::task_scheduler_observer {
-    int mask_val;
-    void on_scheduler_entry( bool is_worker ) override;
-public:
-    fix_tls_observer(tbb::task_arena &arena, int mask) : tbb::task_scheduler_observer(arena), mask_val(mask)
-    {
-        observe(true);
-    }
-};
-
-void fix_tls_observer::on_scheduler_entry(bool worker) {
-    set_num_threads(mask_val);
-}
-
+#ifndef PYCC_PARALLEL
 static void
 add_task(void *fn, void *args, void *dims, void *steps, void *data)
 {
@@ -108,6 +97,7 @@ add_task(void *fn, void *args, void *dims, void *steps, void *data)
         func(args, dims, steps, data);
     });
 }
+#endif
 
 static void
 parallel_for(void *fn, char **args, size_t *dimensions, size_t *steps, void *data,
@@ -144,19 +134,7 @@ parallel_for(void *fn, char **args, size_t *dimensions, size_t *steps, void *dat
         printf("\n");
     }
 
-    // This is making the assumption that the calling thread knows the truth
-    // about num_threads, which should be correct via the following:
-    // program starts/reinits and the threadpool launches, num_threads TLS is
-    // set as default. Any thread spawned on init making a call to this function
-    // will have a valid num_threads TLS slot and so the task_arena is sized
-    // appropriately and it's value is used in the observer that fixes the TLS
-    // slots of any subsequent threads joining the task_arena. This leads to
-    // all threads in a task_arena having valid num_threads TLS slots prior to
-    // doing any work. Any further call to query the TLS slot value made by any
-    // thread in the arena is then safe and were any thread to create a nested
-    // parallel region the same logic applies as per program start/reinit.
     tbb::task_arena limited(num_threads);
-    fix_tls_observer observer(limited, num_threads);
 
     limited.execute([&]{
         using range_t = tbb::blocked_range<size_t>;
@@ -200,112 +178,170 @@ parallel_for(void *fn, char **args, size_t *dimensions, size_t *steps, void *dat
                 printf("\n");
             }
             auto func = reinterpret_cast<void (*)(char **args, size_t *dims, size_t *steps, void *data)>(fn);
+            int saved = _TLS_num_threads;
+            set_num_threads(num_threads);
             func(array_arg_space, count_space, steps, data);
+            set_num_threads(saved);
         });
     });
 }
 
-static std::thread::id init_thread_id;
-static THREAD_LOCAL(bool) need_reinit_after_fork = false;
+#ifndef _WIN32
+struct ForkState {
+    tbb::task_scheduler_handle handle;
+    std::thread::id owner;
+    bool unsafe_child = false;
+    std::once_flag registration;
+    bool registered = false;
+};
 
-static void set_main_thread()
-{
-    init_thread_id = std::this_thread::get_id();
-}
-
-static bool is_main_thread()
-{
-    return std::this_thread::get_id() == init_thread_id;
-}
+static ForkState local_fork_state;
+static ForkState *fork_state;
+static thread_local bool fork_is_safe;
 
 static void prepare_fork(void)
 {
-    if(_DEBUG)
-    {
-        puts("Suspending TBB: prepare fork");
+    fork_is_safe = false;
+    if (fork_state->unsafe_child) {
+        return;
     }
-    if (tsh_was_initialized)
-    {
-        if(is_main_thread())
-        {
-            if (!tbb::finalize(tsh, std::nothrow))
-            {
-                tsh.release();
-                puts("Unable to join threads to shut down before fork(). "
-                     "This can break multithreading in child processes.\n");
-            }
-            tsh_was_initialized = false;
-            need_reinit_after_fork = true;
+    if (std::this_thread::get_id() != fork_state->owner) {
+        fprintf(stderr, "Numba: Attempted to fork from a non-main thread, "
+                        "the TBB library may be in an invalid state in the "
+                        "child process.\n");
+        return;
+    }
+
+    try {
+        if (!fork_state->handle) {
+            fork_state->handle = tbb::attach();
         }
-        else
-        {
-            fprintf(stderr, "Numba: Attempted to fork from a non-main thread, "
-                            "the TBB library may be in an invalid state in the "
-                            "child process.\n");
-        }
+        fork_is_safe = tbb::finalize(fork_state->handle, std::nothrow);
+    } catch (...) {
+        fork_is_safe = false;
+    }
+    if (!fork_is_safe) {
+        fork_state->handle.release();
+        fprintf(stderr, "Numba: Unable to shut down TBB before fork().\n");
     }
 }
 
-static void reset_after_fork(void)
+static void resume_child(void)
 {
-    if(_DEBUG)
-    {
-        puts("Resuming TBB: after fork");
-    }
-
-    if(need_reinit_after_fork)
-    {
-        tsh = tbb::attach();
-        set_main_thread();
-        tsh_was_initialized = true;
-        need_reinit_after_fork = false;
-    }
+    fork_state->unsafe_child = !fork_is_safe;
 }
 
-static void unload_tbb(void)
+static int init_fork_state(void)
 {
-    if (tg)
-    {
-        if(_DEBUG)
-        {
-            puts("Unloading TBB");
+    // Use the main interpreter's private registry, which survives changes
+    // to sys and module imports. All copies of this backend share one handle:
+    // a second attached handle would prevent the first fork handler from
+    // finalizing TBB. The registry entry must outlive the atfork handlers.
+    const char *name = "_numba_tbb_fork_state_v2";
+    PyObject *registry = PyInterpreterState_GetDict(PyInterpreterState_Main());
+    if (registry == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "Could not access TBB fork registry");
+        return -1;
+    }
+    PyObject *key = PyUnicode_FromString(name);
+    if (key == NULL) {
+        return -1;
+    }
+    ForkState *candidate = fork_state ? fork_state : &local_fork_state;
+    PyObject *capsule = PyCapsule_New(candidate, name, NULL);
+    if (capsule == NULL) {
+        Py_DECREF(key);
+        return -1;
+    }
+    PyObject *state;
+    int result = PyDict_SetDefaultRef(registry, key, capsule, &state);
+    Py_DECREF(key);
+    Py_DECREF(capsule);
+    if (result < 0) {
+        return -1;
+    }
+    auto *shared = static_cast<ForkState *>(PyCapsule_GetPointer(state, name));
+    Py_DECREF(state);
+    if (shared == nullptr) {
+        return -1;
+    }
+    if (fork_state == nullptr) {
+        fork_state = shared;
+    } else if (fork_state != shared) {
+        PyErr_SetString(PyExc_RuntimeError, "TBB fork registry was replaced");
+        return -1;
+    }
+
+    // Register from exactly one copy of the backend; its callbacks use the
+    // same shared state as every dispatch, regardless of who published it.
+    std::call_once(shared->registration, [shared] {
+        shared->handle = tbb::attach();
+        shared->owner = std::this_thread::get_id();
+        shared->registered = pthread_atfork(prepare_fork, NULL, resume_child) == 0;
+        if (!shared->registered) {
+            shared->handle.release();
         }
+    });
+    if (!shared->registered) {
+        PyErr_SetString(PyExc_RuntimeError, "Could not install TBB fork handlers");
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+static const char *fork_error(void)
+{
+#ifndef _WIN32
+    if (fork_state != nullptr && fork_state->unsafe_child) {
+        return "Numba cannot use TBB in this forked child; use spawn";
+    }
+#endif
+    return nullptr;
+}
+
+int numba_parallel_init(int count)
+{
+    if (_INIT_NUM_THREADS > 0) {
+        return 0;
+    }
+    try {
+#ifndef _WIN32
+        if (init_fork_state() < 0) {
+            return -1;
+        }
+#endif
+#ifndef PYCC_PARALLEL
+        tg = new tbb::task_group;
+#endif
+    } catch (...) {
+        PyErr_SetString(PyExc_RuntimeError, "Could not initialize Numba TBB");
+        return -1;
+    }
+    _INIT_NUM_THREADS = count;
+    return 0;
+}
+
+NUMBA_DEFINE_PARALLEL_BACKEND(tbb::info::default_concurrency(),
+                              fork_error(), parallel_for)
+
+#ifndef PYCC_PARALLEL
+static void unload_tbb(void *)
+{
+    if (tg != NULL) {
         tg->wait();
         delete tg;
         tg = NULL;
-    }
-    if (tsh_was_initialized)
-    {
-        // blocking terminate is not strictly required here, ignore return value
-        (void)tbb::finalize(tsh, std::nothrow);
-        tsh_was_initialized = false;
     }
 }
 
 static void launch_threads(int count)
 {
-    if(tg)
-        return;
-
-    if(_DEBUG)
-        puts("Using TBB");
-
-    if(count < 1)
-        count = tbb::task_arena::automatic;
-
-    tsh = tbb::attach();
-    tsh_was_initialized = true;
-
-    tg = new tbb::task_group;
-    tg->run([] {}); // start creating threads asynchronously
-
-    _INIT_NUM_THREADS = count;
-
-    set_main_thread();
-
-#ifndef _MSC_VER
-    pthread_atfork(prepare_fork, reset_after_fork, reset_after_fork);
-#endif
+    PyGILState_STATE gil = PyGILState_Ensure();
+    if (numba_parallel_init(count) < 0) {
+        PyErr_WriteUnraisable(NULL);
+    }
+    PyGILState_Release(gil);
 }
 
 static void synchronize(void)
@@ -326,9 +362,10 @@ MOD_INIT(tbbpool)
     PyModuleDef *md = PyModule_GetDef(m);
     if (md)
     {
-        md->m_free = (freefunc)unload_tbb;
+        md->m_free = unload_tbb;
     }
 
+    NUMBA_PARALLEL_SYMBOLS(m);
     SetAttrStringFromVoidPointer(m, launch_threads);
     SetAttrStringFromVoidPointer(m, synchronize);
     SetAttrStringFromVoidPointer(m, ready);
@@ -347,3 +384,4 @@ MOD_INIT(tbbpool)
 
     return MOD_SUCCESS_VAL(m);
 }
+#endif
