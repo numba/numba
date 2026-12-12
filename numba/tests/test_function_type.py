@@ -9,7 +9,6 @@ import ctypes
 import warnings
 
 from .support import TestCase, MemoryLeakMixin
-from .support import redirect_c_stderr, captured_stderr
 
 import numpy as np
 
@@ -615,6 +614,9 @@ class TestFunctionTypeExtensions(TestCase):
 
         mycos = LibM('cos')
         mysin = LibM('sinf')
+
+        self.assertIsInstance(typeof(mycos), types.FunctionType)
+        self.assertIsInstance(typeof(mysin), types.FunctionType)
 
         def myeval(f, x):
             return f(x)
@@ -1416,19 +1418,17 @@ class TestExceptionInFunctionType(MemoryLeakMixin, TestCase):
 
         self.assertEqual(callme(c_add, 12, 32), 44)
 
-        # If unittest is buffering (-b), the message goes to Python level stderr
-        # otherwise, it goes to C stderr.
-        with redirect_c_stderr() as c_stderr, captured_stderr() as stderr:
-            # raise ignored and result is garbage
+        unraisable = []
+        old_unraisablehook = sys.unraisablehook
+        try:
+            sys.unraisablehook = unraisable.append
             callme(c_add, 100, 1)
-            sys.stderr.flush()
+        finally:
+            sys.unraisablehook = old_unraisablehook
 
-        err = c_stderr.read()
-        if not err:
-            err = stderr.getvalue()
-
-        self.assertIn("Exception ignored in:", err)
-        self.assertIn(str(MyError(101)), err)
+        self.assertEqual(len(unraisable), 1)
+        self.assertIsInstance(unraisable[0].exc_value, MyError)
+        self.assertEqual(unraisable[0].exc_value.args, (101,))
 
 
 class TestFunctionTypeReturnMismatch(TestCase):
