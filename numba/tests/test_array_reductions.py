@@ -1109,6 +1109,13 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
         check(np.complex64(1j))
         check(np.complex128(0j))
 
+    def test_np_nanprod_scalar(self):
+        def f(x):
+            return np.nanprod(x)
+        cfunc = jit(f)
+        for val in (np.float64(3.0), np.int64(4), np.bool_(True), np.int8(3)):
+            self.assertPreciseEqual(cfunc(val), np.nanprod(val))
+
     def check_cumulative(self, pyfunc):
         arr = np.arange(2, 10, dtype=np.int16)
         expected, got = run_comparative(pyfunc, arr)
