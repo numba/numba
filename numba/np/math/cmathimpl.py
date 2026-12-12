@@ -259,7 +259,7 @@ def sqrt_impl(context, builder, sig, args):
             imag = math.copysign(t, b)
         # Rescale
         if scale:
-            return complex(real * 2, imag)
+            return complex(real * 2, imag * 2)
         else:
             return complex(real, imag)
 

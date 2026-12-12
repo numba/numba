@@ -309,6 +309,7 @@ class TestCMath(BaseComplexTest, TestCase):
         # issue #3499, check large complex128 values, values cross the float32
         # representation limit threshold
         values = [-10 ** i for i in range(36, 41)]
+        values.append(1e308 + 1e308j)
         self.run_unary(sqrt_usecase, [types.complex128],
                        values, flags=no_pyobj_flags)
 
