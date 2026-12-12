@@ -1933,6 +1933,16 @@ def np_nanprod(a):
     if not isinstance(a, types.Array):
         if isinstance(a, (types.Number, types.Boolean)):
             acc_ty = get_accumulator_type(a)
+            if instance (a,(types.Float, types.Complex)):
+              isnan = get_isnan(a)
+              def nanprod_scalar_impl(a):
+                if isnan(a):
+                  return 1.0
+                return cast_accumulator(a, acc_ty)
+              return nanprod_scalar_impl
+            else:
+              return make_scalar_reduction_impl(a,acc_ty)
+            return
             return make_scalar_reduction_impl(a, acc_ty)
         return
     acc_ty = get_accumulator_type(a.dtype)
