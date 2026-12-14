@@ -5,8 +5,8 @@ from numba import types
 import unittest
 from numba import jit, njit
 from numba.core import config, vector_library
-from numba.tests.support import (TestCase, linux_aarch64_only, linux_x86_only,
-                                 macos_arm64_only)
+from numba.tests.support import (TestCase, linux_aarch64_only, linux_only,
+                                 linux_x86_only, macos_arm64_only)
 
 
 def _needs_veclib(name):
@@ -14,6 +14,24 @@ def _needs_veclib(name):
     return unittest.skipUnless(
         find_library(soname) is not None,
         f'requires {name} ({soname})',
+    )
+
+
+def _needs_glibc(min_ver):
+    ver = vector_library._glibc_version()
+    return unittest.skipUnless(
+        ver is not None and ver >= min_ver,
+        f'requires glibc {min_ver[0]}.{min_ver[1]}+ (found {ver})',
+    )
+
+
+def _needs_glibc_below(min_ver):
+    if min_ver is None:
+        return unittest.skip('requires libmvec glibc floor')
+    ver = vector_library._glibc_version()
+    return unittest.skipUnless(
+        ver is not None and ver < min_ver,
+        f'requires glibc below {min_ver[0]}.{min_ver[1]} (found {ver})',
     )
 
 
@@ -140,6 +158,7 @@ class TestVectorLibraryIntegration(TestCase):
         self._check_vector_library_call(((np.float32, 'vsinf'),))
 
     @linux_x86_only
+    @_needs_glibc(vector_library._LIBMVEC_MIN_GLIBC['x86_64'])
     @_needs_veclib('libmvec')
     @TestCase.run_test_in_subprocess(
         envvars={**_skylake_env, 'NUMBA_VECLIB': 'libmvec'})
@@ -167,6 +186,7 @@ class TestVectorLibraryIntegration(TestCase):
         )
 
     @linux_aarch64_only
+    @_needs_glibc(vector_library._LIBMVEC_MIN_GLIBC['aarch64'])
     @_needs_veclib('libmvec')
     @TestCase.run_test_in_subprocess(
         envvars={**_generic_env, 'NUMBA_VECLIB': 'libmvec'})
@@ -174,6 +194,15 @@ class TestVectorLibraryIntegration(TestCase):
         self._check_vector_library_call(
             ((np.float32, '_ZGVnN4v_sinf'), (np.float64, '_ZGVnN2v_sin')),
         )
+
+    @linux_only
+    @_needs_glibc_below(vector_library._LIBMVEC_MIN_GLIBC.get(
+        platform.machine().lower()))
+    @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'libmvec'})
+    def test_libmvec_unsupported_glibc(self):
+        with self.assertRaisesRegex(RuntimeError, 'requires glibc'):
+            vector_library.resolve('libmvec')
+        self.assertNotEqual(vector_library.resolve('auto')[0], 'libmvec')
 
     @linux_aarch64_only
     @_needs_veclib('sleefgnuabi')

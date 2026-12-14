@@ -406,6 +406,39 @@ class TestVectorLibrary(TestCase):
             self.assertEqual(vector_library.resolve(valid)[1], '/mock/ok.so')
             mock_perm.assert_called_once_with('/mock/ok.so')
 
+    def test_libmvec_glibc_gate(self):
+        for machine, ver, ok in (
+            ('x86_64', ('glibc', '2.34'), False),
+            ('x86_64', ('glibc', '2.35'), True),
+            ('aarch64', ('glibc', '2.39'), False),
+            ('aarch64', ('glibc', '2.40'), True),
+            ('x86_64', ('', ''), False),
+        ):
+            with self.subTest(machine=machine, ver=ver):
+                vector_library._load.cache_clear()
+                with (
+                    mock.patch.object(vector_library.sys, 'platform', 'linux'),
+                    mock.patch.object(vector_library.platform, 'machine',
+                                      return_value=machine),
+                    mock.patch.object(vector_library.platform, 'libc_ver',
+                                      return_value=ver),
+                    mock.patch.object(vector_library, 'find_library',
+                                      return_value='/mock/libmvec.so.1'),
+                    mock.patch.object(vector_library.ctypes, 'CDLL',
+                                      return_value=mock.MagicMock()),
+                    mock.patch.object(vector_library.llvm,
+                                      'load_library_permanently'),
+                ):
+                    if ok:
+                        self.assertEqual(
+                            vector_library.resolve('libmvec'),
+                            ('libmvec', '/mock/libmvec.so.1'),
+                        )
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,
+                                                    'requires glibc'):
+                            vector_library.resolve('libmvec')
+
 
 if __name__ == '__main__':
     unittest.main()
