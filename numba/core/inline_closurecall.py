@@ -4,7 +4,6 @@ import ctypes
 import numba.core.analysis
 from numba.core import (types, typing, errors, ir, rewrites, config, ir_utils,
                         cgutils)
-from numba.parfors.parfor import internal_prange
 from numba.core.ir_utils import (
     next_label,
     add_offset_to_labels,
@@ -1193,6 +1192,8 @@ def _inline_arraycall(func_ir, cfg, visited, loop, swapped, enable_prange=False,
         # we can parallelize this loop if enable_prange = True, by changing
         # range function from range, to prange.
         if enable_prange and isinstance(range_func_def, ir.Global):
+            from numba.parfors.parfor import internal_prange
+
             range_func_def.name = 'internal_prange'
             range_func_def.value = internal_prange
 

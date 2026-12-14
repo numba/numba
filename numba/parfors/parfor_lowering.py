@@ -34,12 +34,18 @@ from numba.core.ir_utils import (
     find_topo_order,
 )
 from numba.core.typing import signature
+from numba.core.typing.templates import infer_global
 from numba.core import lowering
-from numba.parfors.parfor import ensure_parallel_support
+from numba.core.typing import builtins as _typing_builtins
+from numba.parfors.parfor import internal_prange, ensure_parallel_support
 from numba.core.errors import (
     NumbaParallelSafetyWarning, NotDefinedError, CompilerError, InternalError,
 )
 from numba.parfors.parfor_lowering_utils import ParforLoweringBuilder
+
+
+infer_global(internal_prange, typing_key=internal_prange)(
+    _typing_builtins.Range)
 
 
 class ParforLower(lowering.Lower):
