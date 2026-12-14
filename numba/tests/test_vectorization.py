@@ -1,10 +1,23 @@
+from ctypes.util import find_library
 import platform
+import sys
 import numpy as np
 from numba import types
 import unittest
 from numba import jit, njit
-from numba.core import config
-from numba.tests.support import TestCase, macos_arm64_only
+from numba.core import config, vector_library
+from numba.tests.support import (TestCase, macos_arm64_only, windows_x86_only)
+
+
+def _needs_veclib(name):
+    soname = vector_library._LIBRARIES[name]
+    if name == 'svml' and sys.platform == 'win32':
+        soname = 'svml_dispmd'
+    return unittest.skipUnless(
+        find_library(soname) is not None,
+        f'requires {name} ({soname})',
+    )
+
 
 _DEBUG = False
 if _DEBUG:
@@ -121,6 +134,15 @@ class TestVectorLibraryIntegration(TestCase):
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_VECLIB': 'accelerate'})
     def test_accelerate_vector_library_call(self):
         self._check_vector_library_call(((np.float32, 'vsinf'),))
+
+    @windows_x86_only
+    @_needs_veclib('svml')
+    @TestCase.run_test_in_subprocess(
+        envvars={**_skylake_env, 'NUMBA_VECLIB': 'svml'})
+    def test_svml_vector_library_call(self):
+        self._check_vector_library_call(
+            ((np.float32, '__svml_sinf8'), (np.float64, '__svml_sin4')),
+        )
 
 
 if __name__ == '__main__':
