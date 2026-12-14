@@ -7,6 +7,7 @@ import ctypes
 from ctypes.util import find_library
 import functools
 import platform
+import re
 import sys
 
 from llvmlite import binding as llvm
@@ -46,6 +47,21 @@ _PLATFORM_VECTOR_LIBRARIES = {
 def _candidates():
     return _PLATFORM_VECTOR_LIBRARIES.get(
         (sys.platform, platform.machine().lower()), ())
+
+
+_LIBMVEC_MIN_GLIBC = {
+    'x86_64': (2, 35),
+    'amd64': (2, 35),
+    'aarch64': (2, 40),
+}
+
+
+def _glibc_version():
+    lib, ver = platform.libc_ver()
+    if lib != 'glibc' or not ver:
+        return None
+    m = re.match(r'(\d+)\.(\d+)', ver)
+    return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def _libmvec_symbols():
@@ -109,6 +125,14 @@ def _symbols(vector_library):
 @functools.lru_cache(maxsize=None)
 def _load(vector_library):
     """Load the runtime shared library for LLVM JIT symbol resolution."""
+    if vector_library == 'libmvec':
+        needed = _LIBMVEC_MIN_GLIBC.get(platform.machine().lower())
+        got = _glibc_version()
+        if needed is None or got is None or got < needed:
+            raise RuntimeError(
+                f"Vector library 'libmvec' requires glibc {needed}; "
+                f"found {got}"
+            )
     name = _LIBRARIES[vector_library]
     if vector_library == 'svml' and sys.platform == 'win32':
         name = 'svml_dispmd'
