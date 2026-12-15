@@ -485,17 +485,7 @@ def make_scalar_reduction_impl(a, acc_ty):
 
 def get_ret_dtype_if_any(aryty, dtype):
     if is_nonelike(dtype):
-        ret_dtype = aryty.dtype
-        if ret_dtype == types.bool_:
-            ret_dtype = types.intp
-        if (
-            isinstance(aryty.dtype, types.Integer) and
-            aryty.dtype.bitwidth < types.intp.bitwidth
-        ):
-            # For integers smaller than intp, use the pointer-sized
-            # accumulator that matches the signedness of the input.
-            ret_dtype = types.uintp if not ret_dtype.signed else types.intp
-        return ret_dtype
+        return get_accumulator_type(aryty.dtype)
     else:
         return dtype.dtype
 
