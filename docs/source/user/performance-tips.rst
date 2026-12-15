@@ -280,6 +280,13 @@ Library requirements and installation
     Install `AMD AOCL-LibM <https://github.com/amd/aocl-libm-ose>`_ and make
     its library directory discoverable (e.g. via ``LD_LIBRARY_PATH``).
 
+.. note::
+
+   On Linux, if a library is not in the ``ldconfig`` cache, searching
+   ``LD_LIBRARY_PATH`` or the system linker's default search paths can require
+   binutils (``ld`` and ``objdump``). Minimal container images may not include
+   these tools.
+
 Linear algebra
 --------------
 Numba supports most of ``numpy.linalg`` in no Python mode. The internal
