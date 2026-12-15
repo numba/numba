@@ -47,7 +47,11 @@ _skylake_env = {
     "NUMBA_CPU_FEATURES": "",
 }
 
-# Pin the NEON ABI even when the host supports SVE.
+# On Linux AArch64, pin the CPU to generic so the tests check fixed-width
+# NEON calls (_ZGVnN2v_sin, _ZGVnN4v_sinf). With host CPU features, LLVM may
+# emit scalable SVE calls instead (_ZGVsMxv_sin, _ZGVsMxv_sinf).
+# See LLVM's libmvec mappings in VecFuncs.def:
+# https://github.com/llvm/llvm-project/blob/release/22.x/llvm/include/llvm/Analysis/VecFuncs.def#L452-L462
 _generic_env = {
     "NUMBA_CPU_NAME": "generic",
     "NUMBA_CPU_FEATURES": "",
