@@ -181,11 +181,6 @@ For example::
     x = np.linspace(0.0, 1.0, 1024)
     print(sine(x)[:3])
 
-To use Intel SVML with this example on Linux x86_64, set
-``NUMBA_VECLIB=svml`` before importing Numba. The ``intel-cmplr-lib-rt`` conda
-package can provide the SVML runtime, but installing it alone does not select
-SVML for the example.
-
 See :ref:`vector-math-libraries` for supported platforms and library selection.
 The :ref:`performance guide <performance-tips>` also covers other ways to speed
 up your code.
