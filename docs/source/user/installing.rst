@@ -220,7 +220,8 @@ vary with target operating system and hardware. The following lists them all
   * ``intel-cmplr-lib-rt`` - provides the Intel SVML runtime on Linux x86_64.
     Installing the package alone does not enable per-function SVML. Set
     ``NUMBA_VECLIB=svml`` before importing Numba and opt in with
-    ``@jit(enable_veclib=True)``. See :envvar:`NUMBA_VECLIB`.
+    ``@jit(enable_veclib=True)``. See :envvar:`NUMBA_VECLIB`. For other vector
+    math libraries, see :ref:`vector-math-libraries`.
   * ``pygments`` - for "pretty" type annotation
   * ``gdb`` as an executable on the ``$PATH`` - if you would like to use the gdb
     support
