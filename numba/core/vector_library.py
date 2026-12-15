@@ -21,7 +21,7 @@ _LIBRARIES = {
     'accelerate': 'Accelerate',
     'svml': 'svml',
     'libmvec': 'mvec',
-    'amdlibm': 'amdlibm',
+    'amdlibm': 'alm',
     'sleefgnuabi': 'sleefgnuabi',
     'armpl': 'armpl_lp64',
 }
