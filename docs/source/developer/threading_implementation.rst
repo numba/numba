@@ -229,6 +229,13 @@ The common dispatcher releases the GIL around native work and transfers the
 first reported worker error back to the caller. See
 ``numba/parfors/parfor_lowering.py`` for the scheduling and dispatch calls.
 
+A worker error propagates out of the compiled function that contains the
+parfor: a ``try`` block in that function does not catch it, in contrast to
+errors raised before the dispatch (an invalid thread count or a schedule
+allocation failure), which a local handler does catch. Errors from parallel
+code in a separately compiled function remain catchable by that function's
+callers through the normal call error status.
+
 .. _chunk-details-label:
 
 Parallel Chunksize Details
