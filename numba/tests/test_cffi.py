@@ -184,6 +184,38 @@ class TestCFFI(TestCase):
         x = 1.123
         self.assertEqual(foo(x), my_sin(x) + my_sin(x + 1))
 
+    def test_register_module_with_symbols_registers_ffi(self):
+        self.assertTrue(cffi_support.is_ffi_instance(mod.ffi_ool))
+
+
+@skip_unless_cffi
+class TestRegisterModule(TestCase):
+    # Isolated from TestCFFI so this does not compile an out-of-line module.
+
+    def test_register_module_empty_lib(self):
+        """
+        Issue #11036
+
+        register_module must register mod.ffi even when mod.lib exports
+        no symbols. A mock is used so this does not need a C compiler.
+        """
+        class EmptyLib:
+            def __dir__(self):
+                return []
+
+        class EmptyOOLMod:
+            lib = EmptyLib()
+            ffi = object()
+
+        ffi = EmptyOOLMod.ffi
+        self.assertFalse(cffi_support.is_ffi_instance(ffi))
+        try:
+            cffi_support.register_module(EmptyOOLMod)
+            self.assertIn(ffi, cffi_support._ffi_instances)
+            self.assertTrue(cffi_support.is_ffi_instance(ffi))
+        finally:
+            cffi_support._ffi_instances.discard(ffi)
+
 
 if __name__ == '__main__':
     unittest.main()

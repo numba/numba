@@ -219,7 +219,7 @@ def register_module(mod):
             _ool_func_types[f] = mod.ffi.typeof(f)
             addr = mod.ffi.addressof(mod.lib, f.__name__)
             _ool_func_ptr[f] = int(mod.ffi.cast("uintptr_t", addr))
-        _ffi_instances.add(mod.ffi)
+    _ffi_instances.add(mod.ffi)
 
 def register_type(cffi_type, numba_type):
     """
