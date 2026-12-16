@@ -146,8 +146,11 @@ the extension calls those helpers or uses the threading APIs.
 .. note:: On POSIX, the oneTBB JIT backend and oneTBB extensions using the same runtime
           share one scheduler handle and one set of fork handlers through the main
           Python interpreter. A second attached handle can prevent oneTBB from shutting
-          down before a fork. Forking from the thread that initialized oneTBB works
-          when its worker threads can be stopped before the fork.
+          down before a fork. Forking from the main thread works when its worker
+          threads can be stopped before the fork. Sharing only applies between
+          binaries built from the same Numba version: an extension built by another
+          Numba keeps its own scheduler handle and fork handlers, so a process mixing
+          them may report forks as unsafe even when the main thread forks.
 
 .. note:: On POSIX, OpenMP extensions reject parallel calls in children that inherit an initialized extension.
           Use ``spawn`` with OpenMP extensions and for portable multiprocessing with

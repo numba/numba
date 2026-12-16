@@ -18,8 +18,13 @@ Implement parallel vectorize workqueue on top of Intel TBB.
 #include <stdio.h>
 #include <thread>
 #ifndef _WIN32
+#include <atomic>
 #include <mutex>
 #include <pthread.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include "../../pythoncapi_compat.h"
 #endif
 #include "workqueue.h"
@@ -190,7 +195,7 @@ parallel_for(void *fn, char **args, size_t *dimensions, size_t *steps, void *dat
 struct ForkState {
     tbb::task_scheduler_handle handle;
     std::thread::id owner;
-    bool unsafe_child = false;
+    std::atomic<bool> unsafe_child{false};
     std::once_flag registration;
     bool registered = false;
 };
@@ -199,13 +204,26 @@ static ForkState local_fork_state;
 static ForkState *fork_state;
 static thread_local bool fork_is_safe;
 
+static bool fork_thread_is_main(void)
+{
+#if defined(__linux__)
+    // The initial thread's TID is the PID.
+    return syscall(SYS_gettid) == getpid();
+#elif defined(__APPLE__)
+    return pthread_main_np() != 0;
+#else
+    // Conservatively allow only the thread that initialized TBB.
+    return std::this_thread::get_id() == fork_state->owner;
+#endif
+}
+
 static void prepare_fork(void)
 {
     fork_is_safe = false;
     if (fork_state->unsafe_child) {
         return;
     }
-    if (std::this_thread::get_id() != fork_state->owner) {
+    if (!fork_thread_is_main()) {
         fprintf(stderr, "Numba: Attempted to fork from a non-main thread, "
                         "the TBB library may be in an invalid state in the "
                         "child process.\n");
