@@ -523,7 +523,8 @@ class TestStencil(TestStencilBase):
 
         cpfunc = self.compile_parallel(test_impl, (numba.float64[:],),
                                        stencil=False)
-        self.assertNotIn('@numba_parallel_schedule', cpfunc.library.get_llvm_str())
+        self.assertNotIn(
+            '@numba_parallel_schedule', cpfunc.library.get_llvm_str())
 
     @skip_unsupported
     def test_stencil_nested1(self):

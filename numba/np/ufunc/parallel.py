@@ -668,7 +668,8 @@ def _emit_runtime_call(context, builder, name, ret, args=()):
 
 
 def _emit_get_num_threads(context, builder):
-    return _emit_runtime_call(context, builder, 'get_num_threads', ir.IntType(32))
+    return _emit_runtime_call(
+        context, builder, 'get_num_threads', ir.IntType(32))
 
 
 @intrinsic
@@ -794,7 +795,8 @@ def _iset_parallel_chunksize(typingctx, n):
                 '>', value, value.type((1 << types.uintp.bitwidth) - 1))
             with cgutils.if_unlikely(builder, overflow):
                 context.call_conv.return_user_exc(
-                    builder, OverflowError, ("chunksize does not fit in uintp",))
+                    builder, OverflowError,
+                    ("chunksize does not fit in uintp",))
         count = context.cast(builder, value, n, types.uintp)
         return _emit_runtime_call(context, builder, 'set_chunksize',
                                   cgutils.intp_t, [count])

@@ -508,10 +508,13 @@ class CPUCallConv(BaseCallConv):
         # Keep control in the wrapper so it can report the error and release
         # the GIL even if boxing a worker's exception failed.
         failed = cgutils.is_null(builder, py_tuple)
-        failure = builder.or_(failed, cgutils.is_null(builder, static_exc_bytes))
-        result = cgutils.alloca_once_value(builder, cgutils.get_null_value(PYOBJECT))
+        failure = builder.or_(
+            failed, cgutils.is_null(builder, static_exc_bytes))
+        result = cgutils.alloca_once_value(
+            builder, cgutils.get_null_value(PYOBJECT))
         with builder.if_then(builder.not_(failure), likely=True):
-            excinfo = pyapi.build_dynamic_excinfo_struct(static_exc_bytes, py_tuple)
+            excinfo = pyapi.build_dynamic_excinfo_struct(
+                static_exc_bytes, py_tuple)
             builder.store(excinfo, result)
         pyapi.decref(static_exc_bytes)
         pyapi.decref(py_tuple)
@@ -608,7 +611,8 @@ class CPUCallConv(BaseCallConv):
         self.context.nrt.free(builder,
                               self._get_return_argument(builder.function))
 
-        result = cgutils.alloca_once_value(builder, cgutils.get_null_value(PYOBJECT))
+        result = cgutils.alloca_once_value(
+            builder, cgutils.get_null_value(PYOBJECT))
         failed = cgutils.false_bit
         for obj in objs:
             failed = builder.or_(failed, cgutils.is_null(builder, obj))
