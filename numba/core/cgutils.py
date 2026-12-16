@@ -787,15 +787,16 @@ def get_item_pointer2(context, builder, data, shape, strides, layout, inds,
         ptr = builder.gep(data, [loc])
         return ptr
     else:
-        # Any layout
-        # Byte-wise GEP. LLVM's symbolic-stride versioning is disabled (see
-        # numba/__init__.py) so this strided walk is widened for the actual
-        # runtime stride instead of being gated behind a `stride == 1` check.
-        # Ref: llvm/lib/Analysis/LoopAccessAnalysis.cpp
-        # (EnableMemAccessVersioning / getStrideFromPointer).
+        # Any layout: byte offset via runtime (symbolic) stride. Use integer
+        # arithmetic instead of a byte-wise gep; a gep over a symbolic stride
+        # makes LLVM vectorize only a `stride == 1` copy, so a strided loop
+        # inlined behind an opaque stride (e.g. np.sum over an 'A' array) is
+        # left scalar and un-unrolled. See issue #10898.
+        intp = indices[0].type
+        base = builder.ptrtoint(data, intp)
         dimoffs = [builder.mul(s, i) for s, i in zip(strides, indices)]
         offset = functools.reduce(builder.add, dimoffs)
-        return pointer_add(builder, data, offset)
+        return builder.inttoptr(builder.add(base, offset), data.type)
 
 
 def _scalar_pred_against_zero(builder, value, fpred, icond):
