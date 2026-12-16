@@ -62,7 +62,8 @@ _generic_env = {
 }
 
 
-@unittest.skipIf(platform.machine() != 'x86_64', 'x86_64 only test')
+@unittest.skipUnless(platform.machine().lower() in ('x86_64', 'amd64'),
+                     'x86_64 only test')
 class TestVectorization(TestCase):
     """
     Tests to assert that code which should vectorize does indeed vectorize
