@@ -1,16 +1,20 @@
 from ctypes.util import find_library
 import platform
+import sys
 import numpy as np
 from numba import types
 import unittest
 from numba import jit, njit
 from numba.core import config, vector_library
 from numba.tests.support import (TestCase, linux_aarch64_only, linux_only,
-                                 linux_x86_only, macos_arm64_only)
+                                 linux_x86_only, macos_arm64_only,
+                                 windows_x86_only)
 
 
 def _needs_veclib(name):
     soname = vector_library._LIBRARIES[name]
+    if name == 'svml' and sys.platform == 'win32':
+        soname = 'svml_dispmd'
     return unittest.skipUnless(
         find_library(soname) is not None,
         f'requires {name} ({soname})',
@@ -58,7 +62,8 @@ _generic_env = {
 }
 
 
-@unittest.skipIf(platform.machine() != 'x86_64', 'x86_64 only test')
+@unittest.skipUnless(platform.machine().lower() in ('x86_64', 'amd64'),
+                     'x86_64 only test')
 class TestVectorization(TestCase):
     """
     Tests to assert that code which should vectorize does indeed vectorize
@@ -176,6 +181,15 @@ class TestVectorLibraryIntegration(TestCase):
     @TestCase.run_test_in_subprocess(
         envvars={**_skylake_env, 'NUMBA_VECLIB': 'svml'})
     def test_svml_vector_library_call(self):
+        self._check_vector_library_call(
+            ((np.float32, '__svml_sinf8'), (np.float64, '__svml_sin4')),
+        )
+
+    @windows_x86_only
+    @_needs_veclib('svml')
+    @TestCase.run_test_in_subprocess(
+        envvars={**_skylake_env, 'NUMBA_VECLIB': 'svml'})
+    def test_svml_windows_vector_library_call(self):
         self._check_vector_library_call(
             ((np.float32, '__svml_sinf8'), (np.float64, '__svml_sin4')),
         )

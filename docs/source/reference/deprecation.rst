@@ -278,7 +278,7 @@ is deprecated in favor of per-function vector math library selection. Numba
 emits a ``NumbaDeprecationWarning`` when it enables the legacy path.
 :envvar:`NUMBA_DISABLE_INTEL_SVML` controls only that path.
 
-On Linux x86_64, to use SVML explicitly, set ``NUMBA_VECLIB=svml`` before
+On Linux and Windows x86_64, set ``NUMBA_VECLIB=svml`` before
 importing Numba and compile the function with ``@jit(enable_veclib=True)``.
 Numba must be able to find and load a compatible SVML runtime. To disable both
 automatic SVML and per-function vector library selection, set

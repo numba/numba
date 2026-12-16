@@ -1,0 +1,5 @@
+Added support for vector math libraries on Windows
+--------------------------------------------------
+
+Functions compiled with ``@jit(enable_veclib=True)`` can now use Intel SVML on
+Windows x86_64. See :envvar:`NUMBA_VECLIB`.

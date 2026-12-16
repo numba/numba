@@ -234,6 +234,10 @@ linux_aarch64_only = unittest.skipUnless(
 
 _win_reason = 'Windows-only test'
 windows_only = unittest.skipIf(not sys.platform.startswith('win'), _win_reason)
+_windows_x86 = (sys.platform.startswith('win')
+                and platform.machine().lower() in ('x86_64', 'amd64'))
+windows_x86_only = unittest.skipUnless(
+    _windows_x86, 'requires Windows x86_64')
 
 _non_win_reason = 'non Windows test'
 skip_if_windows = unittest.skipIf(sys.platform.startswith('win'), _non_win_reason)

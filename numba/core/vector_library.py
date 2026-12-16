@@ -36,11 +36,11 @@ _PLATFORM_VECTOR_LIBRARIES = {
     ('linux', 'x86_64'): ('libmvec', 'svml', 'amdlibm'),
     ('linux', 'amd64'): ('libmvec', 'svml', 'amdlibm'),
     ('linux', 'aarch64'): ('libmvec', 'sleefgnuabi', 'armpl'),
+    ('win32', 'x86_64'): ('svml',),
+    ('win32', 'amd64'): ('svml',),
     # TODO: add support for other supported platform libraries and test.
     # ('linux', 'riscv64'): ('sleefgnuabi',),
     # ('linux', 'ppc64le'): ('massv',),
-    # ('win32', 'x86_64'): ('svml',),
-    # ('win32', 'amd64'): ('svml',),
 }
 
 

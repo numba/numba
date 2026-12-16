@@ -236,6 +236,8 @@ supported libraries for the current platform in order and falls back to
 +----------------+------------------------------------------+
 | Linux aarch64  | ``libmvec``, ``sleefgnuabi``, ``armpl``  |
 +----------------+------------------------------------------+
+| Windows x86_64 | ``svml``                                 |
++----------------+------------------------------------------+
 | Other          | ``NoLibrary``                            |
 +----------------+------------------------------------------+
 
@@ -265,7 +267,7 @@ Library requirements and installation
 ``svml``
     Install ``intel-cmplr-lib-rt`` from conda or
     `PyPI <https://pypi.org/project/intel-cmplr-lib-rt/>`_. Numba must be able
-    to find and load ``libsvml.so``.
+    to find and load ``libsvml.so`` on Linux or ``svml_dispmd.dll`` on Windows.
 
 ``sleefgnuabi``
     Install ``sleef`` from ``defaults`` or ``conda-forge``, or use your OS
@@ -273,7 +275,7 @@ Library requirements and installation
 
 ``armpl``
     Install `Arm Performance Libraries <https://developer.arm.com/tools-and-software/arm-performance-libraries>`_
-    using Arm's apt, RPM, or tarball installer, or 
+    using Arm's apt, RPM, or tarball installer, or
     ``conda install -c defaults armpl``.
 
 ``amdlibm``
