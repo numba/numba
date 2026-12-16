@@ -386,6 +386,15 @@ class TestCC(BasePYCCTest):
                     [sys.executable, '-c', runtime_script, backend],
                     env=env, cwd=output_dir, timeout=60)
 
+        # An unparseable NUMBA_NUM_THREADS is reported at import time
+        proc = subprocess.run(
+            [sys.executable, '-c', 'import pycc_parallel_test'],
+            env=dict(env, NUMBA_NUM_THREADS='notanumber'),
+            cwd=os.path.join(self.tmpdir, 'direct'),
+            capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('positive int', proc.stderr)
+
         if backend == 'tbb' and sys.platform.startswith('linux'):
             self.check_tbb_fork_state(env)
 
@@ -425,9 +434,7 @@ class TestCC(BasePYCCTest):
 
             if order == 'jit-first':
                 functions.append(load_jit())
-                sys.__dict__.pop('_numba_tbb_fork_state_v1', None)
             functions.append(load_extension(first))
-            sys.__dict__.pop('_numba_tbb_fork_state_v1', None)
             if order == 'aot-first':
                 functions.append(load_jit())
             functions.append(load_extension(second))
