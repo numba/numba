@@ -234,6 +234,12 @@ def _try_enable_svml():
 
             # All is well, detection function present and reports SVML is
             # compiled in, set the vector library to SVML.
+            warnings.warn(
+                "Automatic process-wide Intel SVML is deprecated. Use "
+                "@jit(enable_veclib=True) with NUMBA_VECLIB=svml (or auto) "
+                "instead.",
+                errors.NumbaDeprecationWarning,
+            )
             llvmlite.binding.set_option('SVML', '-vector-library=SVML')
             return True
         except Exception:

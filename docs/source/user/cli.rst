@@ -168,6 +168,14 @@ Example output::
     __Installed Packages__
     (output truncated due to length)
 
+.. note::
+
+   The ``SVML Information`` section, including ``config.USING_SVML``, reports
+   diagnostics for :ref:`legacy process-wide SVML <deprecation-automatic-svml>`.
+   It does not report whether a function uses SVML via :envvar:`NUMBA_VECLIB`.
+   In particular, ``SVML Operational: False`` does not rule out per-function
+   SVML use.
+
 .. _cli_debug:
 
 Debugging

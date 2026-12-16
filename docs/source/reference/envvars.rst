@@ -372,9 +372,8 @@ Compilation options
    * A library name explicitly selects that library. Names are case-sensitive
      and must be supported for the current platform and architecture.
 
-   Currently, macOS arm64 supports ``darwin_libsystem_m`` and ``accelerate``,
-   which ``auto`` tries in that order. On other platforms, ``auto`` selects
-   ``NoLibrary``.
+   See the vector math libraries section in :ref:`performance-tips` for
+   supported libraries, platform requirements, and the ``auto`` search order.
 
    Numba checks that a library exports the symbols LLVM may use before selecting
    it. A discovered library may be rejected if it lacks required symbols.
@@ -385,15 +384,22 @@ Compilation options
    explicit library that is unsupported, cannot be found, or cannot be loaded
    raises ``RuntimeError``.
 
-   Important: If this variable is unset, compilations that opt in with
-   ``enable_veclib=True`` use ``auto``.
+   If this variable is unset, compilations that opt in with
+   ``enable_veclib=True`` use ``auto``, but Numba still checks whether to enable
+   legacy process-wide SVML at import. Explicitly setting this variable,
+   including to ``auto`` or ``NoLibrary``, skips that legacy check.
 
    *Default value:* None
 
 .. envvar:: NUMBA_DISABLE_INTEL_SVML
 
-    If set to non-zero and Intel SVML is available, the use of SVML will be
-    disabled.
+   If set to non-zero, disable automatic process-wide SVML. This variable does
+   not affect per-function vector library selection.
+
+   .. deprecated:: 0.69.0
+      Automatic process-wide SVML is deprecated. To opt in to SVML on a
+      supported platform, please use ``@jit(enable_veclib=True)`` with
+      ``NUMBA_VECLIB=svml``. See :ref:`deprecation-automatic-svml`.
 
 .. envvar:: NUMBA_DISABLE_JIT
 
