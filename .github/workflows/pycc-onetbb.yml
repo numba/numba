@@ -8,6 +8,10 @@ on:
       - numba/parfors/**
       - numba/pycc/**
       - numba/tests/test_pycc.py
+      - numba/_helperlib.c
+      - numba/core/callconv.py
+      - numba/core/lowering.py
+      - numba/core/serialize.py
       - setup.py
   workflow_dispatch:
 
