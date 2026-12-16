@@ -2491,6 +2491,79 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                 self.assertPreciseEqual(extra, a)
                 self.assertPreciseEqual(a, np.arange(1, 65))
 
+    def test_dispatch_error_with_local_handler(self):
+        # Unlike pre-dispatch failures, a failure reported by the dispatch
+        # itself is not catchable by a local handler: the dispatch error
+        # path always returns from the function.
+        def catching(a):
+            extra = a.copy()
+            try:
+                total = np.sum(a)
+            except Exception:
+                return -1, extra
+            return total, extra
+
+        get_function = cgutils.get_or_insert_function
+        byte_ptr = llvmir.PointerType(llvmir.IntType(8))
+        a = np.arange(1, 65)
+        injected = []
+
+        def make_failure_stub(module, fnty, name):
+            try:
+                return module.get_global(name)
+            except KeyError:
+                pass
+            fn = llvmir.Function(module, fnty, name=name)
+            fn.linkage = 'internal'
+            builder = llvmir.IRBuilder(fn.append_basic_block())
+            # Mirror a real worker failure: report it through the Python
+            # error indicator and return a nonzero dispatch status.
+            exc = llvmir.GlobalVariable(module, llvmir.IntType(8),
+                                        'PyExc_RuntimeError')
+            msg = cgutils.make_bytearray(b'injected dispatch failure\x00')
+            msg_gv = cgutils.global_constant(module, name + '_msg', msg)
+            setstr = llvmir.Function(
+                module, llvmir.FunctionType(llvmir.VoidType(),
+                                            [byte_ptr, byte_ptr]),
+                name='PyErr_SetString')
+            builder.call(setstr, [exc, builder.bitcast(msg_gv, byte_ptr)])
+            builder.ret(llvmir.Constant(fnty.return_type, 1))
+            return fn
+
+        def inject_failure(module, fnty, name):
+            if not name.startswith('.kernel.'):
+                return get_function(module, fnty, name)
+            injected.append(name)
+            return make_failure_stub(module, fnty, name + '_failure')
+
+        with patch.object(cgutils, 'get_or_insert_function',
+                          inject_failure):
+            with self.assertRaisesRegex(RuntimeError,
+                                        'injected dispatch failure'):
+                jit(parallel=True)(catching)(a)
+            self.assertTrue(injected)
+        total, extra = jit(parallel=True)(catching)(a)
+        self.assertEqual(total, a.sum())
+        self.assertPreciseEqual(extra, a)
+
+    def test_multiple_worker_errors(self):
+        @jit(parallel=True, nogil=True)
+        def sum_unless_after(a, limit):
+            total = 0
+            for i in prange(a.size):
+                if a[i] > limit:
+                    raise ValueError("value too large", a[i])
+                total += a[i]
+            return total
+
+        a = np.arange(256)
+        for _ in range(3):
+            with self.assertRaises(ValueError) as raises:
+                sum_unless_after(a, 200)
+            self.assertEqual(raises.exception.args[0], "value too large")
+            self.assertTrue(200 < raises.exception.args[1] < a.size)
+        self.assertEqual(sum_unless_after(a, a.max()), a.sum())
+
     def test_multiple_reduction_vars(self):
 
         def test_impl(arr):
