@@ -92,9 +92,6 @@ JIT functions
    If true, *fastmath* enables the use of otherwise unsafe floating point
    transforms as described in the
    `LLVM documentation <https://llvm.org/docs/LangRef.html#fast-math-flags>`_.
-   Further, if :ref:`Intel SVML <intel-svml>` is installed faster but less
-   accurate versions of some math intrinsics are used (answers to within
-   ``4 ULP``).
 
    .. _jit-decorator-veclib:
 
@@ -104,6 +101,7 @@ JIT functions
    Please note that this feature is experimental and using vector math libraries 
    can change the accuracy of results. Also, enabling a library does not guarantee that
    LLVM will vectorize a loop or emit vector math calls.
+   See :ref:`vector-math-libraries`.
 
    .. _jit-decorator-boundscheck:
 
