@@ -210,12 +210,12 @@ parallel_for_impl(void *fn, char **args, size_t *dimensions, size_t *steps, void
         };
 
         if (dynamic) {
-            #pragma omp for schedule(dynamic, 1)
+            #pragma omp for schedule(dynamic, 1) nowait
             for (ptrdiff_t r = 0; r < size; r++) {
                 run_chunk(r);
             }
         } else {
-            #pragma omp for schedule(static)
+            #pragma omp for schedule(static) nowait
             for (ptrdiff_t r = 0; r < size; r++) {
                 run_chunk(r);
             }
