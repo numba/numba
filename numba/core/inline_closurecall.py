@@ -1445,7 +1445,7 @@ def _fix_nested_array(func_ir):
 
     for label in find_topo_order(func_ir.blocks):
         block = func_ir.blocks[label]
-        for stmt in block.body:
+        for stmt in list(block.body):
             if guard(fix_array_assign, stmt):
                 block.body.remove(stmt)
 
