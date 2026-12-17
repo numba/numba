@@ -2535,6 +2535,10 @@ class TestLinalgMatrixPower(TestLinalgBase):
         msg = 'input must be a square array'
         self.assert_error(cfunc, args, msg)
 
+        for shape in ((3, 2), (2, 3)):
+            with self.subTest(shape=shape):
+                self.assert_non_square(cfunc, (np.ones(shape), 0))
+
         # Dimension issue
         self.assert_wrong_dimensions(rn, cfunc,
                                      (np.ones(10, dtype=np.float64), 1))

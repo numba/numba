@@ -2703,6 +2703,12 @@ def matrix_power_impl(a, n):
         raise NumbaTypeError("Exponent must be an integer.")
 
     def matrix_power_impl(a, n):
+        am, an = a.shape[-1], a.shape[-2]
+        if am != an:
+            if n == 0:
+                msg = "Last 2 dimensions of the array must be square."
+                raise np.linalg.LinAlgError(msg)
+            raise ValueError('input must be a square array')
 
         if n == 0:
             # this should be eye() but it doesn't support
@@ -2712,10 +2718,6 @@ def matrix_power_impl(a, n):
             for k in range(a.shape[0]):
                 A[k, k] = 1.
             return A
-
-        am, an = a.shape[-1], a.shape[-2]
-        if am != an:
-            raise ValueError('input must be a square array')
 
         # empty, return a copy
         if am == 0:
