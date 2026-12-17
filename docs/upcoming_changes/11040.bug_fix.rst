@@ -1,0 +1,6 @@
+Fix compilation errors for control-flow graphs with cross edges
+---------------------------------------------------------------
+
+Cross edges in a function's control-flow graph could produce an incorrect
+postorder traversal, causing Numba to raise a ``KeyError`` during
+compilation.
