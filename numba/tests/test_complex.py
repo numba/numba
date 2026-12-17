@@ -157,10 +157,13 @@ class TestComplexFastmath(TestCase):
     def check_fastmath_isolation(self, fast_first):
 
         cases = [
+            # CPython may use FMA for complex multiplication, so use a fixed
+            # expected result. See https://github.com/numba/numba/issues/11055
             (lambda z, w: z * w,
-             (complex(1e308, 1), complex(-math.inf, 1e308))),
-            (lambda z, w: z / w, (0j, complex(math.inf, math.inf))),
-            (lambda z: abs(z), (complex(math.inf, math.nan),)),
+             (complex(1e308, 1), complex(-math.inf, 1e308)),
+             complex(-math.inf, math.nan)),
+            (lambda z, w: z / w, (0j, complex(math.inf, math.inf)), None),
+            (lambda z: abs(z), (complex(math.inf, math.nan),), None),
         ]
         warmups = [
             (lambda z, w: z * w, (1 + 1j, 2 + 1j)),
@@ -179,8 +182,9 @@ class TestComplexFastmath(TestCase):
         if fast_first:
             warm_up()
         results = []
-        for pyfunc, args in cases:
-            expected = pyfunc(*args)
+        for pyfunc, args, expected in cases:
+            if expected is None:
+                expected = pyfunc(*args)
             plain = jit(pyfunc)(*args)
             got = jit(fastmath=False)(pyfunc)(*args)
             self.assertPreciseEqual(plain, expected, ignore_sign_on_zero=True)
@@ -188,7 +192,7 @@ class TestComplexFastmath(TestCase):
             results.append(got)
         if not fast_first:
             warm_up()
-            for (pyfunc, args), expected in zip(cases, results):
+            for (pyfunc, args, _), expected in zip(cases, results):
                 got = jit(fastmath=False)(pyfunc)(*args)
                 self.assertPreciseEqual(got, expected)
 
