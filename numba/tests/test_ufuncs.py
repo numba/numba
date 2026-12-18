@@ -410,7 +410,18 @@ class TestUFuncs(BasicUFuncTest, TestCase):
         self.basic_ufunc_test(np.rint, kinds='cf')
 
     def test_sign_ufunc(self):
-        self.basic_ufunc_test(np.sign)
+        additional_inputs = [
+            (np.uint8(np.iinfo(np.uint8).max), types.uint8),
+            (np.uint16(np.iinfo(np.uint16).max), types.uint16),
+            (np.uint32(np.iinfo(np.uint32).max), types.uint32),
+            (np.uint64(np.iinfo(np.uint64).max), types.uint64),
+            (np.array([0, 1, 128, 255], dtype=np.uint8),
+             types.Array(types.uint8, 1, 'C')),
+            (np.array([0, 1, 2**63, 2**64 - 1], dtype=np.uint64),
+             types.Array(types.uint64, 1, 'C')),
+        ]
+        self.basic_ufunc_test(np.sign, kinds='ifcu',
+                              additional_inputs=additional_inputs)
 
     def test_conj_ufunc(self):
         self.basic_ufunc_test(np.conj)
