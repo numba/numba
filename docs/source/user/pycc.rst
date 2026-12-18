@@ -94,6 +94,7 @@ operate on double-precision floats (``f8``)::
    >>> my_module.square(1.414)
    1.9993959999999997
 
+.. _pycc-parallel:
 
 Compilation of parallel code
 ----------------------------
@@ -132,16 +133,15 @@ The selected shared library must also be visible to the runtime loader.
 These requirements apply to both ``cc.compile()`` and
 ``cc.distutils_extension()``.
 
-Set ``NUMBA_NUM_THREADS`` before importing the compiled extension to set
-the maximum thread mask. The default comes from the selected backend.
+Set :envvar:NUMBA_NUM_THREADS`` before importing the compiled extension to set
+the number of threads. The default comes from the selected backend.
 
 OpenMP uses the same initialization for nested parallel regions as JIT.
 A separately compiled parallel helper can form its own team inside an outer
 parallel region, subject to the OpenMP runtime's thread limits.
 
-The extension's runtime also handles calls to parallel helpers compiled by
-Numba during the build. Mark at least one export with ``parallel=True`` when
-the extension calls those helpers or uses the threading APIs.
+If an export calls a JIT-compiled parallel=True helper or uses the threading APIs,
+mark at least one export parallel=True.
 
 .. note:: On POSIX, the oneTBB JIT backend and oneTBB extensions using the same runtime
           share one scheduler handle and one set of fork handlers through the main

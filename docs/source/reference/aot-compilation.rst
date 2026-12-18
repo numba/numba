@@ -8,13 +8,13 @@ Ahead-of-Time compilation
 
 .. currentmodule:: numba.pycc
 
-.. class:: CC(extension_name, source_module=None)
+.. class:: CC(extension_name, source_module=None, threading_layer="tbb", parallel=False)
 
    An object used to generate compiled extensions from Numba-compiled
    Python functions.  *extension_name* is the name of the extension
    to be generated.  *source_module* is the Python module
    containing the functions; if ``None``, it is inferred by examining
-   the call stack.
+   the call stack. Setting ``parallel=True`` enables :ref:`compilation of parallel code <pycc-parallel>`.
 
    :class:`CC` instances have the following attributes and methods:
 
