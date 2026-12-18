@@ -1,0 +1,5 @@
+Complex tanh
+------------
+
+Fixed incorrect results from ``np.tanh`` for complex inputs with large real components.
+

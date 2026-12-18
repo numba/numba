@@ -494,6 +494,98 @@ class TestUFuncs(BasicUFuncTest, TestCase):
     def test_tanh_ufunc(self):
         self.basic_ufunc_test(np.tanh, kinds='cf')
 
+    def test_tanh_large_complex(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        for dtype in (np.complex64, np.complex128):
+            for x in (1e2, -1e2, 1e8, -1e8):
+                z = dtype(complex(x, 1.0))
+                expected = np.tanh(z)
+                got = tanh_func(z)
+
+                np.testing.assert_allclose(
+                    got, expected,
+                    rtol=1e-6 if dtype == np.complex64 else 1e-14,
+                    atol=0.0
+                )
+
+    def _check_tanh_special(self, got, expected, z):
+        # Compare np.tanh results for special (inf/nan) inputs.
+        msg = f"Input: {z!r}"
+        np.testing.assert_equal(got.real, expected.real, err_msg=msg)
+        # For tanh(+-inf + iy) the imaginary part is a zero whose sign
+        # is unspecified (see FreeBSD's s_ctanh.c, from which NumPy's
+        # algorithm derives). When 2*y overflows, platform math
+        # libraries disagree on that sign (e.g. Windows vs Linux), so
+        # only check that the imaginary part is zero.
+        fmax = np.finfo(type(z.real)).max
+        sign_unspecified = (np.isinf(z.real) and np.isfinite(z.imag)
+                            and abs(z.imag) > fmax / 2)
+        if sign_unspecified:
+            self.assertEqual(got.imag, 0, msg)
+        else:
+            np.testing.assert_equal(got.imag, expected.imag, err_msg=msg)
+
+    def test_tanh_complex_special_values(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        values = [
+            complex(np.inf, np.inf),
+            complex(-np.inf, np.inf),
+            complex(-np.inf, np.nan),
+            complex(np.inf, np.nan),
+            complex(np.nan, 0.0),
+            complex(np.nan, -0.0),
+            complex(np.nan, 1.0),
+            complex(np.nan, np.nan),
+            complex(np.nan, np.inf),
+            complex(np.inf, 1.0),
+            complex(np.inf, -1.0),
+            complex(np.inf, 0.0),
+            complex(-np.inf, -1.0),
+            complex(np.inf, -np.inf),
+            complex(-np.inf, -np.inf),
+            complex(np.inf, 1e308),
+            complex(np.inf, -1e308),
+            complex(np.inf, np.finfo(np.float64).max),
+            complex(np.inf, -np.finfo(np.float64).max),
+            complex(1.0, np.inf),
+            complex(100.0, np.inf),
+            complex(-100.0, np.inf),
+            complex(100.0, -np.inf),
+            complex(100.0, np.nan),
+            complex(-100.0, np.nan),
+        ]
+
+        for z in values:
+            self._check_tanh_special(tanh_func(z), np.tanh(z), z)
+
+    def test_tanh_complex64_special_values(self):
+        @njit
+        def tanh_func(x):
+            return np.tanh(x)
+
+        values = [
+            np.complex64(complex(np.inf, np.inf)),
+            np.complex64(complex(np.inf, np.nan)),
+            np.complex64(complex(np.nan, 0.0)),
+            np.complex64(complex(np.inf, 1e30)),
+            np.complex64(complex(np.inf, -1e30)),
+            np.complex64(complex(1.0, np.inf)),
+            np.complex64(complex(100.0, np.inf)),
+            np.complex64(complex(-100.0, np.inf)),
+            np.complex64(complex(100.0, -np.inf)),
+            np.complex64(complex(100.0, np.nan)),
+            np.complex64(complex(-100.0, np.nan)),
+        ]
+
+        for z in values:
+            self._check_tanh_special(tanh_func(z), np.tanh(z), z)
+
     def test_arcsinh_ufunc(self):
         self.basic_ufunc_test(np.arcsinh, kinds='cf')
 
