@@ -660,11 +660,12 @@ class StaticGetItemLiteralRecord(AbstractTemplate):
                 assert ret
                 return signature(ret, *args)
             elif isinstance(idx, types.IntegerLiteral):
-                if idx.literal_value >= len(record.fields):
-                    msg = f"Requested index {idx.literal_value} is out of range"
+                index = idx.literal_value
+                if not -len(record.fields) <= index < len(record.fields):
+                    msg = f"Requested index {index} is out of range"
                     raise NumbaIndexError(msg)
                 field_names = list(record.fields)
-                ret = record.typeof(field_names[idx.literal_value])
+                ret = record.typeof(field_names[index])
                 assert ret
                 return signature(ret, *args)
 
@@ -683,7 +684,7 @@ class StaticSetItemRecord(AbstractTemplate):
                     return signature(types.void, record, types.literal(idx),
                                      value)
             elif isinstance(idx, int):
-                if idx >= len(record.fields):
+                if not -len(record.fields) <= idx < len(record.fields):
                     msg = f"Requested index {idx} is out of range"
                     raise NumbaIndexError(msg)
                 str_field = list(record.fields)[idx]
