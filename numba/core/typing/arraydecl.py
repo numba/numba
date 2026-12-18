@@ -122,13 +122,16 @@ def get_array_index_type(ary, idx):
         raise NumbaTypeError("cannot index %s with %d indices: %s"
                              % (ary, n_indices, idx))
     if n_indices == ary.ndim and ndim == 0 and not ellipsis_met:
-        # Full integer indexing => scalar result
-        # (note if ellipsis is present, a 0-d view is returned instead)
+        # Full integer indexing or a 0-d array indexed with an empty tuple.
         res = ary.dtype
 
     elif advanced:
         # Result is a copy
         res = ary.copy(ndim=ndim, layout='C', readonly=False)
+
+    elif (ellipsis_met and ary.ndim == ndim == 0
+          and isinstance(ary, types.Array)):
+        res = ary
 
     else:
         # Result is a view
@@ -230,6 +233,9 @@ class SetItemBuffer(AbstractTemplate):
 
         idx = out.index
         res = out.result  # res is the result type of the access ary[idx]
+        if isinstance(res, types.Array) and res.ndim == 0 and not out.advanced:
+            # Assignment to a 0-d view stores into a single item.
+            res = res.dtype
         if isinstance(res, types.Array):
             # Indexing produces an array
             if isinstance(val, types.Array):

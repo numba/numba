@@ -526,6 +526,10 @@ def _getitem_array_generic(context, builder, return_type, aryty, ary,
         # Build array view
         retary = make_view(context, builder, aryty, ary, return_type,
                            dataptr, view_shapes, view_strides)
+        if (context.enable_nrt and len(index_types) == 1
+                and index_types[0] is types.ellipsis):
+            # Box the view separately even though it matches the parent.
+            retary.parent = cgutils.get_null_value(retary.parent.type)
         return retary._getvalue()
     else:
         # Load scalar from 0-d result
@@ -536,15 +540,15 @@ def _getitem_array_generic(context, builder, return_type, aryty, ary,
 @lower_builtin(operator.getitem, types.Buffer, types.Integer)
 @lower_builtin(operator.getitem, types.Buffer, types.SliceType)
 @lower_builtin(operator.getitem, types.Buffer, types.NoneType)
+@lower_builtin(operator.getitem, types.Array, types.EllipsisType)
 def getitem_arraynd_intp(context, builder, sig, args):
     """
-    Basic indexing with an integer, slice, or None.
+    Basic indexing with an integer, slice, None, or ellipsis.
     """
     aryty, idxty = sig.args
     ary, idx = args
 
-    # for 0d arrays, a[None] is valid
-    if not isinstance(idxty, types.NoneType):
+    if isinstance(idxty, (types.Integer, types.SliceType)):
         assert aryty.ndim >= 1
     ary = make_array(aryty)(context, builder, ary)
 

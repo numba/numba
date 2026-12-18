@@ -1,6 +1,8 @@
 import decimal
 from enum import IntEnum, auto
+import gc
 import itertools
+import weakref
 
 import numpy as np
 
@@ -737,6 +739,124 @@ class TestGetItem(MemoryLeakMixin, TestCase):
         got = udt(arr)
         expected = udt.py_func(arr)
         np.testing.assert_equal(got, expected)
+
+    def test_0d_ellipsis_views(self):
+        @jit
+        def getitem_ellipsis(a):
+            return a[...]
+
+        @jit
+        def getitem_ellipsis_tuple(a):
+            return a[...,]
+
+        @jit
+        def store_through_ellipsis(a):
+            a[...] = 7.0
+            view = a[...]
+            initial = view[()]
+            a[...,] = 9.0
+            updated = view[()]
+            view[()] = 11.0
+            return initial, updated, a[()]
+
+        for getitem in (getitem_ellipsis, getitem_ellipsis_tuple):
+            with self.subTest(getitem=getitem.py_func.__name__):
+                a = np.array(5.0)
+                expected = getitem.py_func(a)
+                view = getitem(a)
+
+                self.assertIsInstance(view, np.ndarray)
+                self.assertIsNot(view, a)
+                self.assertEqual(view.shape, ())
+                self.assertPreciseEqual(view, expected)
+                self.assertTrue(np.shares_memory(view, a))
+                view[()] = 9.0
+                self.assertEqual(a[()], 9.0)
+
+                a.flags.writeable = False
+                readonly_view = getitem(a)
+                self.assertIsNot(readonly_view, a)
+                self.assertEqual(readonly_view.shape, ())
+                self.assertFalse(readonly_view.flags.writeable)
+                self.assertTrue(np.shares_memory(readonly_view, a))
+
+        a = np.array(5.0)
+        initial, updated, result = store_through_ellipsis(a)
+        self.assertEqual(initial, 7.0)
+        self.assertEqual(updated, 9.0)
+        self.assertTrue(np.isscalar(result))
+        self.assertEqual(result, 11.0)
+        self.assertEqual(a[()], 11.0)
+
+        a = np.arange(24).reshape(4, 6)
+        arrays = {
+            "1d contiguous": a.ravel(),
+            "1d strided": a.ravel()[::2],
+            "2d C": a,
+            "2d F": np.asfortranarray(a),
+            "2d strided": a[::2, ::2],
+        }
+        for getitem in (getitem_ellipsis, getitem_ellipsis_tuple):
+            for layout, a in arrays.items():
+                with self.subTest(getitem=getitem.py_func.__name__,
+                                  layout=layout):
+                    view = getitem(a)
+                    self.assertIsNot(view, a)
+                    self.assertTrue(np.shares_memory(view, a))
+                    self.assertPreciseEqual(view, getitem.py_func(a))
+                    self.assertEqual(view.strides, a.strides)
+
+    def test_0d_ellipsis_view_lifetime(self):
+        @jit
+        def getitem(a):
+            return a[...]
+
+        a = np.array(5.0)
+        ref = weakref.ref(a)
+        view = getitem(a)
+        del a
+        gc.collect()
+
+        self.assertEqual(view[()], 5.0)
+        view[()] = 9.0
+        self.assertEqual(view[()], 9.0)
+
+        del view
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_0d_ellipsis_tuple_return_without_nrt(self):
+        @jit(_nrt=False)
+        def getitem(a):
+            return (a[...],)
+
+        a = np.array(5.0)
+        (view,) = getitem(a)
+        self.assertIs(view, a)
+        self.assertEqual(view[()], 5.0)
+
+    def test_0d_ellipsis_with_newaxis(self):
+        @jit
+        def trailing_newaxis(a):
+            return a[..., None]
+
+        @jit
+        def leading_newaxis(a):
+            return a[None, ...]
+
+        @jit
+        def both_newaxes(a):
+            return a[None, ..., None]
+
+        a = np.array(5.0)
+        for getitem, shape in ((trailing_newaxis, (1,)),
+                               (leading_newaxis, (1,)),
+                               (both_newaxes, (1, 1))):
+            with self.subTest(getitem=getitem.py_func.__name__):
+                view = getitem(a)
+                self.assertEqual(view.shape, shape)
+                self.assertPreciseEqual(view, getitem.py_func(a))
+                self.assertTrue(np.shares_memory(view, a))
 
     def test_none_index(self, flags=enable_pyobj_flags):
         pyfunc = none_index_usecase
