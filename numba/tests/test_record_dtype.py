@@ -636,6 +636,13 @@ class TestRecordDtype(TestCase):
         msg = "Requested index 10 is out of range"
         self.assertIn(msg, str(raises.exception))
 
+    def test_getitem_static_negative_int_index(self):
+        self._test_get_equal(make_getitem(-4))
+        rec = numpy_support.from_dtype(recordtype)
+        with self.assertRaisesRegex(TypingError,
+                                    "Requested index -5 is out of range"):
+            self.get_cfunc(make_getitem(-5), (rec[:], types.intp))
+
     def _test_get_two_equal(self, pyfunc):
         '''
         Test with two arrays of the same type
@@ -729,6 +736,14 @@ class TestRecordDtype(TestCase):
 
         msg = "Requested index 10 is out of range"
         self.assertIn(msg, str(raises.exception))
+
+    def test_setitem_static_negative_int_index(self):
+        self._test_set_equal(make_setitem(-4), 3.1415, types.float64)
+        rec = numpy_support.from_dtype(recordtype)
+        with self.assertRaisesRegex(TypingError,
+                                    "Requested index -5 is out of range"):
+            self.get_cfunc(make_setitem(-5),
+                           (rec[:], types.intp, types.float64))
 
     def test_set_record(self):
         pyfunc = set_record
