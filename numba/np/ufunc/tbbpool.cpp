@@ -249,7 +249,7 @@ static void resume_child(void)
     fork_state->unsafe_child = !fork_is_safe;
 }
 
-static int init_fork_state(void)
+static ForkState *get_shared_fork_state(void)
 {
     // Use the main interpreter's private registry, which survives changes
     // to sys and module imports. All copies of this backend share one handle:
@@ -259,27 +259,43 @@ static int init_fork_state(void)
     PyObject *registry = PyInterpreterState_GetDict(PyInterpreterState_Main());
     if (registry == NULL) {
         PyErr_SetString(PyExc_RuntimeError, "Could not access TBB fork registry");
-        return -1;
+        return nullptr;
     }
     PyObject *key = PyUnicode_FromString(name);
     if (key == NULL) {
-        return -1;
+        return nullptr;
     }
     ForkState *candidate = fork_state ? fork_state : &local_fork_state;
     PyObject *capsule = PyCapsule_New(candidate, name, NULL);
     if (capsule == NULL) {
         Py_DECREF(key);
-        return -1;
+        return nullptr;
     }
     PyObject *state;
     int result = PyDict_SetDefaultRef(registry, key, capsule, &state);
     Py_DECREF(key);
     Py_DECREF(capsule);
     if (result < 0) {
-        return -1;
+        return nullptr;
     }
     auto *shared = static_cast<ForkState *>(PyCapsule_GetPointer(state, name));
     Py_DECREF(state);
+    return shared;
+}
+
+static void register_fork_handlers(ForkState *shared)
+{
+    shared->handle = tbb::attach();
+    shared->owner = std::this_thread::get_id();
+    shared->registered = pthread_atfork(prepare_fork, NULL, resume_child) == 0;
+    if (!shared->registered) {
+        shared->handle.release();
+    }
+}
+
+static int init_fork_state(void)
+{
+    ForkState *shared = get_shared_fork_state();
     if (shared == nullptr) {
         return -1;
     }
@@ -292,14 +308,7 @@ static int init_fork_state(void)
 
     // Register from exactly one copy of the backend; its callbacks use the
     // same shared state as every dispatch, regardless of who published it.
-    std::call_once(shared->registration, [shared] {
-        shared->handle = tbb::attach();
-        shared->owner = std::this_thread::get_id();
-        shared->registered = pthread_atfork(prepare_fork, NULL, resume_child) == 0;
-        if (!shared->registered) {
-            shared->handle.release();
-        }
-    });
+    std::call_once(shared->registration, register_fork_handlers, shared);
     if (!shared->registered) {
         PyErr_SetString(PyExc_RuntimeError, "Could not install TBB fork handlers");
         return -1;
