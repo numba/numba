@@ -5,6 +5,12 @@ Thanks for wanting to contribute to Numba :)
 First, if you need some help or want to chat to the core developers, please
 post to the Numba forum https://numba.discourse.group/.
 
+IMPORTANT: Please make sure that this PR references an existing issue. If there
+is no issue yet, please open one and wait for maintainer approval before
+submitting a pull request. Look out for the label "PR Welcome", which is the
+signal that a pull request would be welcome. Pull requests that do not conform
+to this expectation may be closed without merge.
+
 -->
 
 ## Description
@@ -14,7 +20,8 @@ post to the Numba forum https://numba.discourse.group/.
 
 ## Related Issue
 
-<!-- If this closes an issue, use a closing keyword e.g. "Closes #1234" -->
+<!-- Must reference an issue, consider using a closing keyword e.g. "Closes
+     #1234" if the PR completely addresses it. -->
 <!-- See: https://help.github.com/articles/closing-issues-using-keywords/ -->
 
 ## AI Tool Use Declaration

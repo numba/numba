@@ -10,16 +10,20 @@ import sys
 import time
 import traceback
 import unittest
+from unittest import mock
 import warnings
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 import llvmlite.binding as ll
 import numpy as np
 
-from numba import njit
-from numba.core import codegen
+import numba
+from numba import cfunc, jit, njit
+from numba.core import codegen, vector_library
 from numba.core.caching import (
+    CodeLibraryCacheImpl,
     UserWideCacheLocator,
     ZipCacheLocator,
     FunctionCache,
@@ -351,6 +355,17 @@ class TestCache(DispatcherCacheUsecasesTest):
         # Check the code runs ok from another process
         self.run_in_separate_process()
 
+    def test_numba_version_in_filename(self):
+        # Cache files include the numba version, so that caches produced by
+        # different numba versions coexist side by side.
+        impl = self.import_module().add_usecase._cache._impl
+        disambiguator = impl.locator.get_disambiguator()
+        py_version = '%d%d' % sys.version_info[:2]
+        with patch.object(numba, '__version__', '0.68.0'):
+            name = impl.get_filename_base('mod.func', '')
+        self.assertEqual(name, 'mod.func-%s.py%s.numba0.68.0'
+                         % (disambiguator, py_version))
+
     def test_caching_nrt_pruned(self):
         self.check_pycache(0)
         mod = self.import_module()
@@ -541,6 +556,61 @@ class TestCache(DispatcherCacheUsecasesTest):
         mod = self.import_module()
         f = mod.add_usecase
         self.assertPreciseEqual(f(2, 3), 15)
+
+    def _corrupt_cache_file(self, suffix, data=b""):
+        # Simulate an interrupted or partial write to a cache file.
+        [name] = [fn for fn in self.cache_contents()
+                  if fn.endswith(suffix)]
+        with open(os.path.join(self.cache_dir, name), "wb") as f:
+            f.write(data)
+
+    def test_corrupt_data_file(self):
+        # An empty data file is a miss, not an EOFError (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        self.check_pycache(2)  # 1 index, 1 data
+        self._corrupt_cache_file(".nbc")
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 0, 1)
+        msgs = [str(x.message) for x in w]
+        self.assertTrue(any('is corrupt and will be rebuilt' in m
+                            for m in msgs), msgs)
+
+    def test_corrupt_index_file(self):
+        # A garbage index file is a miss, not an UnpicklingError (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        self.check_pycache(2)  # 1 index, 1 data
+        self._corrupt_cache_file(".nbi", b"not a pickle")
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 0, 1)
+        msgs = [str(x.message) for x in w]
+        self.assertTrue(any('is corrupt and will be rebuilt' in m
+                            for m in msgs), msgs)
+
+    def test_valid_cache_no_warning(self):
+        # A valid cache hit must not emit a corrupt-cache warning (#10434)
+        mod = self.import_module()
+        f = mod.add_usecase
+        self.assertPreciseEqual(f(2, 3), 6)
+        mod = self.import_module()
+        f = mod.add_usecase
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter('always', NumbaWarning)
+            self.assertPreciseEqual(f(2, 3), 6)
+        self.check_hits(f, 1, 0)
+        msgs = [str(x.message) for x in w]
+        self.assertFalse(any('is corrupt' in m for m in msgs), msgs)
 
     def test_same_names(self):
         # Function with the same names should still disambiguate
@@ -877,6 +947,95 @@ class TestCacheZipLib(DispatcherCacheUsecasesTest):
 
         locator = ZipCacheLocator.from_function(mock_func, non_zip_path)
         self.assertIsNone(locator)
+
+    @skip_bad_access
+    @unittest.skipIf(os.name == "nt",
+                     "cannot easily make a directory read-only on Windows")
+    def test_zip_readonly_home_fails_at_import(self):
+        # A zip-backed cache=True function used to compile, then raise
+        # PermissionError from makedirs on the first call when the user cache
+        # could not be created. A module on disk fails at import instead.
+        source = (
+            "from numba import njit\n\n"
+            "@njit(cache=True)\n"
+            "def f():\n"
+            "    return 1\n"
+        )
+        tmp = temp_directory("test_zip_readonly_cache")
+        zip_path = os.path.join(tmp, "toy.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("toy.py", source)
+        home = os.path.join(tmp, "home")
+        os.mkdir(home)
+        os.chmod(home, 0o555)
+        env = os.environ.copy()
+        env.pop("NUMBA_CACHE_DIR", None)
+        env.pop("XDG_CACHE_HOME", None)
+        env["HOME"] = home
+        env["PYTHONPATH"] = zip_path
+        try:
+            popen = subprocess.Popen(
+                [sys.executable, "-c", "import toy; print(toy.f())"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+            )
+            out, err = popen.communicate()
+        finally:
+            os.chmod(home, 0o755)
+        self.assertNotEqual(popen.returncode, 0, msg=out + err)
+        message = (out + err).decode()
+        self.assertNotIn("PermissionError", message)
+        self.assertIn("no locator available", message)
+
+    @skip_bad_access
+    @unittest.skipIf(os.name == "nt",
+                     "cannot easily make a directory read-only on Windows")
+    def test_zip_cache_dir_overrides_readonly_home(self):
+        source = (
+            "from numba import njit\n\n"
+            "@njit(cache=True)\n"
+            "def f():\n"
+            "    return 1\n"
+        )
+        tmp = temp_directory("test_zip_cache_dir")
+        zip_path = os.path.join(tmp, "toy.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("toy.py", source)
+        home = os.path.join(tmp, "home")
+        cache = os.path.join(tmp, "cache")
+        os.mkdir(home)
+        os.mkdir(cache)
+        os.chmod(home, 0o555)
+        env = os.environ.copy()
+        env.pop("XDG_CACHE_HOME", None)
+        env["HOME"] = home
+        env["NUMBA_CACHE_DIR"] = cache
+        env["PYTHONPATH"] = zip_path
+        code = "import toy; print(toy.f())"
+        try:
+            first = subprocess.run(
+                [sys.executable, "-c", code],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            second = subprocess.run(
+                [sys.executable, "-c", code],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+        finally:
+            os.chmod(home, 0o755)
+        self.assertEqual(first.returncode, 0, msg=first.stderr)
+        self.assertEqual(first.stdout.strip(), "1")
+        self.assertEqual(second.returncode, 0, msg=second.stderr)
+        self.assertEqual(second.stdout.strip(), "1")
+        self.assertTrue(
+            os.listdir(cache),
+            msg="expected cache files under NUMBA_CACHE_DIR",
+        )
 
 
 @skip_parfors_unsupported
@@ -1354,6 +1513,161 @@ class TestInTreeCacheLocatorFsAgnostic(TestCase):
         regular_locator = InTreeCacheLocator.from_function(function, source)
         self.assertEqual(locator.get_source_stamp(),
                          regular_locator.get_source_stamp())
+
+
+class TestVeclibCaching(TestCase):
+
+    def check_cache_files(self, cache_dir, n):
+        files = [f for _, _, fs in os.walk(cache_dir) for f in fs]
+        self.assertEqual(len(files), n, files)
+
+    def test_enable_veclib_warns_and_skips_cache(self):
+        def add_one(x):
+            return x + 1.0
+
+        msg = (
+            'Cannot cache compiled function "add_one" '
+            'as it uses a vector library'
+        )
+        cache_dir = temp_directory('veclib_cache_skip')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                disp = jit(cache=True, enable_veclib=True)(add_one)
+                with self.assertWarnsRegex(NumbaWarning, msg):
+                    self.assertPreciseEqual(disp(2.0), 3.0)
+
+                with self.assertWarnsRegex(NumbaWarning, msg):
+                    fn = cfunc("float64(float64)", cache=True,
+                               enable_veclib=True)(add_one)
+                self.assertPreciseEqual(fn.ctypes(2.0), 3.0)
+
+                self.check_cache_files(cache_dir, 0)
+
+    def test_enable_veclib_no_library_caches(self):
+        # Caching is decided at codegen via library.uses_vector_library, so
+        # enable_veclib=True still caches when resolution falls back to
+        # NO_LIBRARY. These tests verify that behavior.
+        def add_one(x):
+            return x + 1.0
+
+        cache_dir = temp_directory('veclib_cache_nolib')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=(vector_library.NO_LIBRARY,
+                                                 None)):
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', NumbaWarning)
+                    disp = jit(cache=True, enable_veclib=True)(add_one)
+                    self.assertPreciseEqual(disp(2.0), 3.0)
+
+                    fn = cfunc("float64(float64)", cache=True,
+                               enable_veclib=True)(add_one)
+                    self.assertPreciseEqual(fn.ctypes(2.0), 3.0)
+
+                disp_v2 = jit(cache=True, enable_veclib=True)(add_one)
+                self.assertPreciseEqual(disp_v2(2.0), 3.0)
+                self.assertEqual(sum(disp_v2.stats.cache_hits.values()), 1)
+
+                fn_v2 = cfunc("float64(float64)", cache=True,
+                              enable_veclib=True)(add_one)
+                self.assertPreciseEqual(fn_v2.ctypes(2.0), 3.0)
+                self.assertEqual(fn_v2._cache_hits, 1)
+
+    def test_cached_caller_with_veclib_callee_skips_cache(self):
+        callee = jit(enable_veclib=True)(lambda x: x + 1)
+
+        def caller(x):
+            return callee(x)
+
+        msg = (
+            'Cannot cache compiled function "caller" '
+            'as it uses a vector library'
+        )
+        cache_dir = temp_directory('veclib_cache_svml')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                cached = jit(cache=True)(caller)
+                with self.assertWarnsRegex(NumbaWarning, msg):
+                    self.assertPreciseEqual(cached(1), 2)
+
+                cres = next(iter(cached.overloads.values()))
+                self.assertFalse(
+                    CodeLibraryCacheImpl.check_cachable(None, cres.library)
+                )
+                self.check_cache_files(cache_dir, 0)
+
+    def test_cached_caller_with_none_veclib_callee_caches(self):
+        callee = jit(enable_veclib=True)(lambda x: x + 1)
+
+        def caller(x):
+            return callee(x)
+
+        cache_dir = temp_directory('veclib_cache_none')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=(vector_library.NO_LIBRARY,
+                                                 None)):
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', NumbaWarning)
+                    cached = jit(cache=True)(caller)
+                    self.assertPreciseEqual(cached(1), 2)
+
+                cached_v2 = jit(cache=True)(caller)
+                self.assertPreciseEqual(cached_v2(1), 2)
+                self.assertEqual(sum(cached_v2.stats.cache_hits.values()), 1)
+
+    def test_veclib_caller_skips_cache_for_inherited_callee(self):
+        def callee(x):
+            return x + 1
+
+        msg = (
+            'Cannot cache compiled function "callee" '
+            'as it uses a vector library'
+        )
+        cache_dir = temp_directory('veclib_cache_inherited_callee')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                cached_callee = jit(cache=True)(callee)
+
+                @jit(enable_veclib=True)
+                def caller(x):
+                    return cached_callee(x)
+
+                with self.assertWarnsRegex(NumbaWarning, msg):
+                    self.assertPreciseEqual(caller(1), 2)
+
+                self.check_cache_files(cache_dir, 0)
+
+    def test_veclib_caller_caches_opt_out_callee(self):
+        def callee(x):
+            return x + 1
+
+        cache_dir = temp_directory('veclib_cache_opt_out_callee')
+
+        with override_config('CACHE_DIR', cache_dir):
+            with mock.patch.object(vector_library, 'resolve',
+                                   return_value=('svml', None)):
+                cached_callee = jit(cache=True, enable_veclib=False)(callee)
+
+                @jit(enable_veclib=True)
+                def caller(x):
+                    return cached_callee(x)
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error', NumbaWarning)
+                    self.assertPreciseEqual(caller(1), 2)
+
+                callee_v2 = jit(cache=True, enable_veclib=False)(callee)
+                self.assertPreciseEqual(callee_v2(1), 2)
+                self.assertEqual(sum(callee_v2.stats.cache_hits.values()), 1)
 
 
 if __name__ == '__main__':

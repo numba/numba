@@ -12,6 +12,7 @@ import llvmlite.ir as llvmir
 from abc import abstractmethod, ABCMeta
 from numba.core import utils, config, cgutils
 from numba.core.llvm_bindings import create_pass_builder
+from numba.core.vector_library import NO_LIBRARY, _LIBRARIES
 from numba.core.runtime.nrtopt import remove_redundant_nrt_refct
 from numba.core.runtime import rtsys
 from numba.core.compiler_lock import require_global_compiler_lock
@@ -535,11 +536,17 @@ class CodeLibrary(metaclass=ABCMeta):
         self._dynamic_globals = []
 
         self._reload_init = set()
+        self._uses_vector_library = False
 
     @property
     def has_dynamic_globals(self):
         self._ensure_finalized()
         return len(self._dynamic_globals) > 0
+
+    @property
+    def uses_vector_library(self):
+        self._ensure_finalized()
+        return self._uses_vector_library
 
     @property
     def recorded_timings(self):
@@ -649,6 +656,26 @@ class CPUCodeLibrary(CodeLibrary):
             str(self._codegen._create_empty_module(self.name)))
         self._final_module.name = cgutils.normalize_ir_text(self.name)
         self._shared_module = None
+        self._vector_library = NO_LIBRARY
+
+    @property
+    def vector_library(self):
+        return self._vector_library
+
+    @vector_library.setter
+    def vector_library(self, value):
+        self._raise_if_finalized()
+        if not isinstance(value, str):
+            raise TypeError(
+                f"vector_library must be a str, got {type(value).__name__}"
+            )
+        valid = (NO_LIBRARY, *_LIBRARIES)
+        if value not in valid:
+            raise ValueError(
+                f"Invalid vector_library value {value!r}; "
+                f"expected one of {valid}"
+            )
+        self._vector_library = value
 
     def _optimize_functions(self, ll_module):
         """
@@ -674,9 +701,11 @@ class CPUCodeLibrary(CodeLibrary):
                                            loop_vectorize=self._codegen._loopvect,
                                            slp_vectorize=False,
                                            opt=self._codegen._opt_level,
-                                           cost="cheap")
+                                           cost="cheap",
+                                           vector_library=self._vector_library)
 
-        mpm_full, mpb_full = self._codegen._module_pass_manager()
+        mpm_full, mpb_full = self._codegen._module_pass_manager(
+            vector_library=self._vector_library)
         cheap_name = "Module passes (cheap optimization for refprune)"
         with self._recorded_timings.record(cheap_name, mpb_cheap):
             # A cheaper optimisation pass is run first to try and get as many
@@ -757,12 +786,17 @@ class CPUCodeLibrary(CodeLibrary):
             dump("FUNCTION OPTIMIZED DUMP %s" % self.name,
                  self.get_llvm_str(), 'llvm')
 
+        if self._vector_library != NO_LIBRARY:
+            self._uses_vector_library = True
+
         # Link libraries for shared code
         seen = set()
         for library in self._linking_libraries:
             if library not in seen:
                 # Parent inherits reload_init
                 self._reload_init.update(library._reload_init)
+                if library.uses_vector_library:
+                    self._uses_vector_library = True
                 seen.add(library)
                 self._final_module.link_in(
                     library._get_module_for_linking(), preserve=True,

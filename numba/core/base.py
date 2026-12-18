@@ -10,7 +10,7 @@ from llvmlite.ir import Constant
 import llvmlite.binding as ll
 
 from numba.core import types, utils, datamodel, debuginfo, funcdesc, config, cgutils, imputils
-from numba.core import event, errors, targetconfig
+from numba.core import event, errors, targetconfig, vector_library
 from numba import _dynfunc, _helperlib
 from numba.core.compiler_lock import global_compiler_lock
 from numba.core.pythonapi import PythonAPI
@@ -215,6 +215,9 @@ class BaseContext(object):
 
     # Fast math flags
     fastmath = False
+
+    # Vector library to use for vectorization.
+    veclib = vector_library.NO_LIBRARY
 
     # python execution environment
     environment = None

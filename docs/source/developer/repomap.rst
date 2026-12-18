@@ -406,11 +406,17 @@ typing and implementation to be specified together.
   list and array objects
 - :ghfile:`numba/misc/mergesort.py` - Mergesort implementation used with
   array objects
+- :ghfile:`numba/misc/heapsort.py` - Heapsort implementation used with array
+  objects
 - :ghfile:`numba/np/arraymath.py` - Math operations on arrays (both
   Python and NumPy)
 - :ghfile:`numba/np/arrayobj.py` - Array operations (both NumPy and
   buffer protocol)
+- :ghfile:`numba/np/boxing.py` - Boxing and unboxing of NumPy-specific types
+  (records, dtypes, datetimes, timedeltas and random generators)
 - :ghfile:`numba/np/linalg.py` - NumPy linear algebra operations
+- :ghfile:`numba/np/np_init.py` - Installs the NumPy registries and boxing
+  implementations on the CPU target
 - :ghfile:`numba/np/npdatetime.py` - NumPy datetime operations
 - :ghfile:`numba/np/npyfuncs.py` - Kernels used in generating some
   NumPy ufuncs

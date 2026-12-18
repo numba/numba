@@ -224,9 +224,20 @@ skip_unless_cffi = unittest.skipUnless(cffi_utils.SUPPORTED, 'requires cffi')
 
 _lnx_reason = 'linux only test'
 linux_only = unittest.skipIf(not sys.platform.startswith('linux'), _lnx_reason)
+_linux_x86 = (sys.platform.startswith('linux')
+              and platform.machine().lower() in ('x86_64', 'amd64'))
+linux_x86_only = unittest.skipUnless(_linux_x86, 'requires linux x86_64')
+_linux_aarch64 = (sys.platform.startswith('linux')
+                  and platform.machine().lower() == 'aarch64')
+linux_aarch64_only = unittest.skipUnless(
+    _linux_aarch64, 'requires linux aarch64')
 
 _win_reason = 'Windows-only test'
 windows_only = unittest.skipIf(not sys.platform.startswith('win'), _win_reason)
+_windows_x86 = (sys.platform.startswith('win')
+                and platform.machine().lower() in ('x86_64', 'amd64'))
+windows_x86_only = unittest.skipUnless(
+    _windows_x86, 'requires Windows x86_64')
 
 _non_win_reason = 'non Windows test'
 skip_if_windows = unittest.skipIf(sys.platform.startswith('win'), _non_win_reason)
@@ -272,6 +283,7 @@ IS_MACOS = _uname.system == 'Darwin'
 skip_macos_fenv_errors = unittest.skipIf(IS_MACOS,
     "fenv.h-like functionality unreliable on macOS")
 IS_MACOS_ARM64 = IS_MACOS and _uname.machine == 'arm64'
+macos_arm64_only = unittest.skipUnless(IS_MACOS_ARM64, 'requires macOS arm64')
 IS_WIN_ARM64 = _uname.system == 'Windows' and _uname.machine == 'ARM64'
 # AArch64 uimm12 fixup failure on win-arm64 for large UniTuple(unicode)
 # arguments. https://github.com/numba/numba/issues/10619

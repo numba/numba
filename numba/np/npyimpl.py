@@ -29,7 +29,6 @@ from numba.np import types as npy_types
 
 registry = Registry('npyimpl')
 
-
 ########################################################################
 
 # In the way we generate code, ufuncs work with scalar as well as

@@ -4,7 +4,7 @@ import warnings
 from numba.core.tracing import event
 
 from numba.core import (errors, interpreter, bytecode, postproc, config,
-                        callconv, cpu)
+                        callconv, cpu, vector_library)
 from numba.parfors.parfor import ParforDiagnostics
 from numba.core.errors import CompilerError
 from numba.core.environment import lookup_environment
@@ -128,6 +128,16 @@ detail""",
         type=cpu.FastMathOptions,
         default=cpu.FastMathOptions(False),
         doc="TODO",
+    )
+    enable_veclib = Option(
+        type=bool,
+        default=False,
+        doc="Enable vector math library calls",
+    )
+    veclib = Option(
+        type=str,
+        default=vector_library.NO_LIBRARY,
+        doc="Vector math library name",
     )
     noalias = Option(
         type=bool,
@@ -377,6 +387,7 @@ def _make_subtarget(targetctx, flags):
         subtargetoptions['auto_parallel'] = flags.auto_parallel
     if flags.fastmath:
         subtargetoptions['fastmath'] = flags.fastmath
+    subtargetoptions['veclib'] = flags.veclib
     error_model = callconv.create_error_model(flags.error_model, targetctx)
     subtargetoptions['error_model'] = error_model
 

@@ -221,6 +221,63 @@ class TestMixedRealComplex(BaseComplexTest, TestCase):
                 self.assertEqual(str(cm.exception), str(raises.exception))
 
 
+class TestComplexFastmath(TestCase):
+    """Check that fastmath does not leak between compilations of complex operations."""
+    # See https://github.com/numba/numba/issues/11001
+
+    def check_fastmath_isolation(self, fast_first):
+
+        cases = [
+            # CPython may use FMA for complex multiplication, so use a fixed
+            # expected result. See https://github.com/numba/numba/issues/11055
+            (lambda z, w: z * w,
+             (complex(1e308, 1), complex(-math.inf, 1e308)),
+             complex(-math.inf, math.nan)),
+            (lambda z, w: z / w, (0j, complex(math.inf, math.inf)), None),
+            (lambda z: abs(z), (complex(math.inf, math.nan),), None),
+        ]
+        warmups = [
+            (lambda z, w: z * w, (1 + 1j, 2 + 1j)),
+            (lambda z, w: z / w, (1 + 1j, 2 + 1j)),
+            (lambda z: abs(z), (1 + 1j,)),
+        ]
+
+        def warm_up():
+            # Populate caches with fastmath versions to expose leakage into later calls.
+            for pyfunc, args in warmups:
+                fast = jit(fastmath=True)(pyfunc)
+                fast(*args)
+                if len(args) == 2:
+                    fast(args[0], 2.0)
+
+        if fast_first:
+            warm_up()
+        results = []
+        for pyfunc, args, expected in cases:
+            if expected is None:
+                expected = pyfunc(*args)
+            plain = jit(pyfunc)(*args)
+            got = jit(fastmath=False)(pyfunc)(*args)
+            self.assertPreciseEqual(plain, expected, ignore_sign_on_zero=True)
+            self.assertPreciseEqual(got, plain)
+            results.append(got)
+        if not fast_first:
+            warm_up()
+            for (pyfunc, args, _), expected in zip(cases, results):
+                got = jit(fastmath=False)(pyfunc)(*args)
+                self.assertPreciseEqual(got, expected)
+
+    @TestCase.run_test_in_subprocess()
+    def test_fast_first(self):
+        # Check results with fastmath disabled when fastmath=True is compiled first.
+        self.check_fastmath_isolation(fast_first=True)
+
+    @TestCase.run_test_in_subprocess()
+    def test_strict_first(self):
+        # Check results with fastmath disabled when fastmath=True is compiled later.
+        self.check_fastmath_isolation(fast_first=False)
+
+
 class TestCMath(BaseComplexTest, TestCase):
     """
     Tests for cmath module support.

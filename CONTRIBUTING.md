@@ -30,7 +30,7 @@ changes, see **contributing patches** below.
   [contributor self-service board](https://github.com/orgs/numba/projects/7).
 * Work on fixing or implementing something in the code base, there are a lot of
   [`good first issue's`](https://github.com/numba/numba/labels/good%20first%20issue)
-  and [`good second issue's`](https://github.com/numba/numba/labels/good%20first%20issue).
+  and [`good second issue's`](https://github.com/numba/numba/labels/good%20second%20issue).
   For implementing new features/functionality, the extension API is the best
   thing to use and a guide to using `@overload` in particular is
   [here](https://numba.readthedocs.io/en/latest/extending/overloading-guide.html)

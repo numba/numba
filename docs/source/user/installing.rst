@@ -217,8 +217,12 @@ vary with target operating system and hardware. The following lists them all
   * ``pyyaml`` - permits the use of a ``.numba_config.yaml``
     file for storing per project configuration options
   * ``colorama`` - makes error message highlighting work
-  * ``intel-cmplr-lib-rt`` - allows Numba to use Intel SVML for extra
-    performance
+  * ``intel-cmplr-lib-rt`` - provides the Intel SVML runtime on Linux and
+    Windows x86_64.
+    Installing the package alone does not enable per-function SVML. Set
+    ``NUMBA_VECLIB=svml`` before importing Numba and opt in with
+    ``@jit(enable_veclib=True)``. See :envvar:`NUMBA_VECLIB`. For other vector
+    math libraries, see :ref:`vector-math-libraries`.
   * ``pygments`` - for "pretty" type annotation
   * ``gdb`` as an executable on the ``$PATH`` - if you would like to use the gdb
     support
@@ -262,6 +266,9 @@ information.
 +----------++--------------+---------------------------+---------------------------------------------+------------------------------+-------------------+-----------------------------+
 | Numba     | Release date | Python                    | NumPy                                       | llvmlite                     | LLVM              | TBB                         |
 +===========+==============+===========================+=============================================+==============================+===================+=============================+
+| 0.68.1    | 2026-10-26   | 3.10.x <= version < 3.16  | 1.22 <= version < 1.27 ;                    | 0.50.x                       | 22.x              | 2021.6 <= version           |
+|           |              |                           | 2.0 <= version < 2.6 ;                      |                              |                   |                             |
++-----------+--------------+---------------------------+---------------------------------------------+------------------------------+-------------------+-----------------------------+
 | 0.68.0    | 2026-09-30   | 3.10.x <= version < 3.16  | 1.22 <= version < 1.27 ;                    | 0.50.x                       | 22.x              | 2021.6 <= version           |
 |           |              |                           | 2.0 <= version < 2.6 ;                      |                              |                   |                             |
 +-----------+--------------+---------------------------+---------------------------------------------+------------------------------+-------------------+-----------------------------+

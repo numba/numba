@@ -202,63 +202,92 @@ Execution times are as follows, ``fastmath`` again improves performance.
 | ``do_sum_parallel_fast``|      5.37 ms    |
 +-------------------------+-----------------+
 
-.. _intel-svml:
+.. _vector-math-libraries:
 
-Intel SVML
-----------
+Vector math libraries
+---------------------
 
-Intel provides a short vector math library (SVML) that contains a large number
-of optimised transcendental functions available for use as compiler
-intrinsics. If the ``intel-cmplr-lib-rt`` package is present in the
-environment (or the SVML libraries are simply locatable!) then Numba
-automatically configures the LLVM back end to use the SVML intrinsic functions
-where ever possible. SVML provides both high and low accuracy versions of each
-intrinsic and the version that is used is determined through the use of the
-``fastmath`` keyword. The default is to use high accuracy which is accurate to
-within ``1 ULP``, however if ``fastmath`` is set to ``True`` then the lower
-accuracy versions of the intrinsics are used (answers to within ``4 ULP``).
+Setting ``enable_veclib=True`` lets LLVM replace scalar math calls such as
+``sin``, ``cos``, and ``exp`` with calls to SIMD implementations provided by
+vector math libraries. Please note that using this feature does not guarantee
+that LLVM will vectorize the code or emit vector math calls. Vector math
+libraries can change the accuracy of results, so check their numerical behavior
+for your application.
 
+Opt in when compiling the identity example from above::
 
-First obtain SVML, using conda for example::
+    import numpy as np
+    from numba import jit
 
-    conda install intel-cmplr-lib-rt
+    @jit(enable_veclib=True)
+    def ident_veclib(x):
+        return np.cos(x) ** 2 + np.sin(x) ** 2
+
+When :envvar:`NUMBA_VECLIB` is unset, opting in uses ``auto``, which tries
+supported libraries for the current platform in order and falls back to
+``NoLibrary`` if none can be loaded:
+
++----------------+------------------------------------------+
+| Platform       | ``auto`` search order                    |
++================+==========================================+
+| macOS arm64    | ``darwin_libsystem_m``, ``accelerate``   |
++----------------+------------------------------------------+
+| Linux x86_64   | ``libmvec``, ``svml``, ``amdlibm``       |
++----------------+------------------------------------------+
+| Linux aarch64  | ``libmvec``, ``sleefgnuabi``, ``armpl``  |
++----------------+------------------------------------------+
+| Windows x86_64 | ``svml``                                 |
++----------------+------------------------------------------+
+| Other          | ``NoLibrary``                            |
++----------------+------------------------------------------+
+
+To request a specific library or disable vector math library selection, set
+``NUMBA_VECLIB`` before importing Numba. For example::
+
+    NUMBA_VECLIB=accelerate python example.py
+    NUMBA_VECLIB=svml python example.py
+    NUMBA_VECLIB=NoLibrary python example.py
+
+See the :envvar:`NUMBA_VECLIB` reference for accepted values and error behavior.
+
+Library requirements and installation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``darwin_libsystem_m`` and ``accelerate``
+    Built into macOS arm64.
+
+``libmvec``
+    Included with glibc on supported Linux platforms. Full symbol coverage
+    requires at least
+    `glibc 2.35 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86_64/libmvec.abilist>`_
+    on x86_64 or
+    `glibc 2.40 <https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/aarch64/libmvec.abilist>`_
+    on aarch64.
+
+``svml``
+    Install ``intel-cmplr-lib-rt`` from conda or
+    `PyPI <https://pypi.org/project/intel-cmplr-lib-rt/>`_. Numba must be able
+    to find and load ``libsvml.so`` on Linux or ``svml_dispmd.dll`` on Windows.
+
+``sleefgnuabi``
+    Install ``sleef`` from ``defaults`` or ``conda-forge``, or use your OS
+    package manager (e.g. ``sleef-gnuabi``). See `SLEEF <https://sleef.org/>`_.
+
+``armpl``
+    Install `Arm Performance Libraries <https://developer.arm.com/tools-and-software/arm-performance-libraries>`_
+    using Arm's apt, RPM, or tarball installer, or
+    ``conda install -c defaults armpl``.
+
+``amdlibm``
+    Install `AMD AOCL-LibM <https://github.com/amd/aocl-libm-ose>`_ and make
+    its library directory discoverable (e.g. via ``LD_LIBRARY_PATH``).
 
 .. note::
-    The SVML library was previously provided through the ``icc_rt`` conda
-    package. The ``icc_rt`` package has since become a meta-package and as of
-    version ``2021.1.1`` it has ``intel-cmplr-lib-rt`` amongst other packages as
-    a dependency. Installing the recommended ``intel-cmplr-lib-rt`` package
-    directly results in fewer installed packages.
 
-Rerunning the identity function example ``ident_np`` from above with various
-combinations of options to ``@njit`` and with/without SVML yields the following
-performance results (input size ``np.arange(1.e8)``). For reference, with just
-NumPy the function executed in ``5.84s``:
-
-+-----------------------------------+--------+-------------------+
-| ``@njit`` kwargs                  |  SVML  | Execution time    |
-+===================================+========+===================+
-| ``None``                          | No     | 5.95s             |
-+-----------------------------------+--------+-------------------+
-| ``None``                          | Yes    | 2.26s             |
-+-----------------------------------+--------+-------------------+
-| ``fastmath=True``                 | No     | 5.97s             |
-+-----------------------------------+--------+-------------------+
-| ``fastmath=True``                 | Yes    | 1.8s              |
-+-----------------------------------+--------+-------------------+
-| ``parallel=True``                 | No     | 1.36s             |
-+-----------------------------------+--------+-------------------+
-| ``parallel=True``                 | Yes    | 0.624s            |
-+-----------------------------------+--------+-------------------+
-| ``parallel=True, fastmath=True``  | No     | 1.32s             |
-+-----------------------------------+--------+-------------------+
-| ``parallel=True, fastmath=True``  | Yes    | 0.576s            |
-+-----------------------------------+--------+-------------------+
-
-It is evident that SVML significantly increases the performance of this
-function. The impact of ``fastmath`` in the case of SVML not being present is
-zero, this is expected as there is nothing in the original function that would
-benefit from relaxing numerical strictness.
+   On Linux, if a library is not in the ``ldconfig`` cache, searching
+   ``LD_LIBRARY_PATH`` or the system linker's default search paths can require
+   binutils (``ld`` and ``objdump``). Minimal container images may not include
+   these tools.
 
 Linear algebra
 --------------

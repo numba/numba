@@ -1,11 +1,13 @@
 import os
 import tempfile
+import warnings
 from textwrap import dedent
 import unittest
 from unittest import mock
 from numba.tests.support import (TestCase, temp_directory, override_env_config,
                                  run_in_subprocess)
-from numba.core import config
+from numba.core import config, errors, vector_library
+import numba
 
 try:
     import yaml
@@ -173,7 +175,8 @@ class TestNumbaOptLevel(TestCase):
         expected = {'loop_vectorize': True,
                     'slp_vectorize': False,
                     'opt': 3,
-                    'cost': 'cheap'}
+                    'cost': 'cheap',
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 'max')
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': '3'})
@@ -182,7 +185,8 @@ class TestNumbaOptLevel(TestCase):
         expected = {'loop_vectorize': False,
                     'slp_vectorize': False,
                     'opt': 0,
-                    'cost': 'cheap'}
+                    'cost': 'cheap',
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': '0'})
@@ -191,7 +195,8 @@ class TestNumbaOptLevel(TestCase):
         expected = {'loop_vectorize': False,
                     'slp_vectorize': False,
                     'opt': 0,
-                    'cost': 'cheap'}
+                    'cost': 'cheap',
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 0, 0)
 
     @TestCase.run_test_in_subprocess()
@@ -201,7 +206,8 @@ class TestNumbaOptLevel(TestCase):
         expected = {'loop_vectorize': False,
                     'slp_vectorize': False,
                     'opt': 0,
-                    'cost': 'cheap'}
+                    'cost': 'cheap',
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
 
     @TestCase.run_test_in_subprocess(envvars={'NUMBA_OPT': 'invalid'})
@@ -210,8 +216,228 @@ class TestNumbaOptLevel(TestCase):
         expected = {'loop_vectorize': False,
                     'slp_vectorize': False,
                     'opt': 0,
-                    'cost': 'cheap'}
+                    'cost': 'cheap',
+                    'vector_library': vector_library.NO_LIBRARY}
         self.check(expected, 3, 3)
+
+
+class TestVectorLibrary(TestCase):
+    # Vector math libraries (e.g. Apple Accelerate, libmvec, Intel SVML) let
+    # LLVM replace scalar math calls in vectorized loops with SIMD math calls.
+    # At runtime, vector_library.resolve() maps a NUMBA_VECLIB setting to
+    # (llvm_library_name, shared_lib_path): it locates the OS shared library,
+    # checks via ctypes that the SIMD symbols LLVM expects are present, and
+    # loads the library into LLVM's JIT runtime so compiled code can link them.
+
+    def setUp(self):
+        super().setUp()
+        # clear that cache around each test so mocked libraries and host
+        # libraries stay isolated.
+        vector_library._load.cache_clear()
+        self.addCleanup(vector_library._load.cache_clear)
+
+    def test_candidates(self):
+        linux_x86 = ('libmvec', 'svml', 'amdlibm')
+        """Note that this test is NOT thread-safe.
+
+        It temporarily patches the process-wide sys.platform and
+        platform.machine attributes.
+        """
+        cases = (
+            ('darwin', 'arm64', ('darwin_libsystem_m', 'accelerate')),
+            ('darwin', 'x86_64', ()),
+            ('linux', 'x86_64', linux_x86),
+            ('linux', 'amd64', linux_x86),
+            ('linux2', 'AMD64', ()),
+            ('win32', 'AMD64', ('svml',)),
+            ('win32', 'x86_64', ('svml',)),
+            ('darwin', 'amd64', ()),
+            ('linux', 'aarch64', ('libmvec', 'sleefgnuabi', 'armpl')),
+            ('freebsd', 'x86_64', ()),
+        )
+        for system, machine, expected in cases:
+            with self.subTest(system=system, machine=machine):
+                with (mock.patch.object(vector_library.sys, 'platform', system),
+                      mock.patch.object(vector_library.platform, 'machine',
+                                        return_value=machine)):
+                    self.assertEqual(vector_library._candidates(), expected)
+
+    def test_llvm_library_name(self):
+        name = 'darwin_libsystem_m'
+        with (mock.patch.object(vector_library, '_candidates',
+                                return_value=(name,)),
+              mock.patch.object(vector_library, '_load',
+                                return_value='/mock/System') as load):
+            self.assertEqual(vector_library.resolve(name),
+                             (name, '/mock/System'))
+            self.assertEqual(vector_library.resolve('auto'),
+                             (name, '/mock/System'))
+            self.assertEqual(load.call_count, 2)
+        with self.assertRaises(ValueError):
+            vector_library.resolve('libsystem')
+
+    def test_config_and_validation(self):
+        # Setting the NUMBA_VECLIB environment variable updates config.VECLIB.
+        with override_env_config('NUMBA_VECLIB', 'auto'):
+            self.assertEqual(config.VECLIB, 'auto')
+
+        # 'NoLibrary' disables vector math libraries: no OS library is searched
+        # for or loaded into LLVM, and resolve() returns ('NoLibrary', None).
+        self.assertEqual(
+            vector_library.resolve(vector_library.NO_LIBRARY),
+            (vector_library.NO_LIBRARY, None),
+        )
+
+        # Non-string or unrecognized NUMBA_VECLIB names fail with ValueError.
+        for bad in (None, 123, 'invalid', 'none'):
+            with self.assertRaisesRegex(ValueError,
+                                        "Invalid NUMBA_VECLIB value"):
+                vector_library.resolve(bad)
+
+        # Every supported vector library must declare the SIMD C symbol names
+        # that LLVM's vector-library pass emits, so _load() can verify them.
+        for name in vector_library._LIBRARIES:
+            self.assertTrue(vector_library._symbols(name))
+        for machine in ('x86_64', 'aarch64'):
+            with self.subTest(libmvec_machine=machine):
+                with mock.patch.object(vector_library.platform, 'machine',
+                                       return_value=machine):
+                    symbols = vector_library._symbols('libmvec')
+                    self.assertTrue(symbols)
+                    if machine == 'x86_64':
+                        self.assertIn('_ZGVbN2v_sin', symbols)
+                    else:
+                        self.assertIn('_ZGVnN2v_sin', symbols)
+
+    def test_try_enable_svml_deprecation_warning(self):
+        binding = numba.llvmlite.binding
+        with (
+            mock.patch.object(numba.config, 'VECLIB', None),
+            mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 0),
+            mock.patch.object(numba.sys, 'platform', 'linux'),
+            mock.patch.object(binding, 'load_library_permanently'),
+            mock.patch.object(binding.targets, 'has_svml',
+                              create=True, return_value=True),
+            mock.patch.object(binding, 'set_option') as set_option,
+        ):
+            with self.assertWarns(errors.NumbaDeprecationWarning) as cm:
+                self.assertTrue(numba._try_enable_svml())
+            self.assertIn('deprecated', str(cm.warning).lower())
+            self.assertIn('NUMBA_VECLIB=svml', str(cm.warning))
+            set_option.assert_called_once_with('SVML', '-vector-library=SVML')
+
+        with mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 1):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                self.assertFalse(numba._try_enable_svml())
+            self.assertFalse(any(
+                isinstance(item.message, errors.NumbaDeprecationWarning)
+                for item in caught
+            ))
+
+        with (
+            mock.patch.object(numba.config, 'VECLIB', None),
+            mock.patch.object(numba.config, 'DISABLE_INTEL_SVML', 0),
+            mock.patch.object(numba.sys, 'platform', 'linux'),
+            mock.patch.object(binding, 'load_library_permanently',
+                              side_effect=OSError('missing')),
+        ):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                self.assertFalse(numba._try_enable_svml())
+            self.assertFalse(any(
+                isinstance(item.message, errors.NumbaDeprecationWarning)
+                for item in caught
+            ))
+
+    def test_resolve_fallback_and_errors(self):
+        # Borrow three registered keys from _LIBRARIES so resolve() accepts
+        # them without hardcoding library names, and simulate:
+        # - missing: shared library is not installed (find_library -> None)
+        # - invalid: shared library opens, but lacks expected SIMD symbols
+        #            (bare object() makes getattr(lib, sym) raise)
+        # - valid:   shared library opens and exposes all expected symbols
+        valid, invalid, missing = tuple(vector_library._LIBRARIES)[:3]
+        paths = {
+            vector_library._LIBRARIES[invalid]: '/mock/bad.so',
+            vector_library._LIBRARIES[valid]: '/mock/ok.so',
+        }
+
+        def mock_cdll(path, **_):
+            return object() if path == '/mock/bad.so' else mock.MagicMock()
+
+        # On an OS/CPU with no supported vector libraries, 'auto' gracefully
+        # falls back to ('NoLibrary', None), whereas asking for a specific
+        # library raises RuntimeError because the user explicitly requested it.
+        with mock.patch.object(vector_library, '_candidates', return_value=()):
+            self.assertEqual(
+                vector_library.resolve('auto'),
+                (vector_library.NO_LIBRARY, None),
+            )
+            with self.assertRaises(RuntimeError):
+                vector_library.resolve(valid)
+
+        with (
+            mock.patch.object(vector_library, '_candidates',
+                              return_value=(missing, invalid, valid)),
+            mock.patch.object(vector_library, 'find_library',
+                              side_effect=paths.get),
+            mock.patch.object(vector_library.ctypes, 'CDLL',
+                              side_effect=mock_cdll),
+            mock.patch.object(vector_library.llvm,
+                              'load_library_permanently') as mock_perm,
+        ):
+            # Explicitly requesting a missing shared library raises RuntimeError
+            with self.assertRaisesRegex(RuntimeError, "could not be found"):
+                vector_library.resolve(missing)
+
+            # Explicitly requesting a library without the expected SIMD symbols
+            # raises RuntimeError rather than letting LLVM fail at JIT link time
+            with self.assertRaisesRegex(RuntimeError,
+                                        "Cannot load vector library"):
+                vector_library.resolve(invalid)
+
+            # 'auto' tries candidates in order, skipping missing and invalid
+            # libraries until it loads the first working one ('/mock/ok.so').
+            self.assertEqual(vector_library.resolve('auto')[1], '/mock/ok.so')
+
+            # Resolving that working library again reuses the cached result and
+            # does not load the shared library into LLVM a second time.
+            self.assertEqual(vector_library.resolve(valid)[1], '/mock/ok.so')
+            mock_perm.assert_called_once_with('/mock/ok.so')
+
+    def test_libmvec_glibc_gate(self):
+        for machine, ver, ok in (
+            ('x86_64', ('glibc', '2.34'), False),
+            ('x86_64', ('glibc', '2.35'), True),
+            ('aarch64', ('glibc', '2.39'), False),
+            ('aarch64', ('glibc', '2.40'), True),
+            ('x86_64', ('', ''), False),
+        ):
+            with self.subTest(machine=machine, ver=ver):
+                vector_library._load.cache_clear()
+                with (
+                    mock.patch.object(vector_library.sys, 'platform', 'linux'),
+                    mock.patch.object(vector_library.platform, 'machine',
+                                      return_value=machine),
+                    mock.patch.object(vector_library.platform, 'libc_ver',
+                                      return_value=ver),
+                    mock.patch.object(vector_library, 'find_library',
+                                      return_value='/mock/libmvec.so.1'),
+                    mock.patch.object(vector_library.ctypes, 'CDLL',
+                                      return_value=mock.MagicMock()),
+                    mock.patch.object(vector_library.llvm,
+                                      'load_library_permanently'),
+                ):
+                    if ok:
+                        self.assertEqual(
+                            vector_library.resolve('libmvec'),
+                            ('libmvec', '/mock/libmvec.so.1'),
+                        )
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,
+                                                    'requires glibc'):
+                            vector_library.resolve('libmvec')
 
 
 if __name__ == '__main__':

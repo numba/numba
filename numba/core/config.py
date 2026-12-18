@@ -5,6 +5,7 @@ import re
 import shutil
 import warnings
 import traceback
+from importlib.util import find_spec
 
 # YAML needed to use file based Numba config
 try:
@@ -193,6 +194,11 @@ class _EnvReloader(object):
 
         def optional_str(x):
             return str(x) if x is not None else None
+
+        # Whether NumPy is available in the current environment. Setting
+        # NUMBA_NUMPY_AVAILABLE=0 pretends it is absent.
+        NUMPY_AVAILABLE = _readenv(
+            "NUMBA_NUMPY_AVAILABLE", int, int(find_spec("numpy") is not None))
 
         # developer mode produces full tracebacks, disables help instructions
         DEVELOPER_MODE = _readenv("NUMBA_DEVELOPER_MODE", int, 0)
@@ -400,6 +406,8 @@ class _EnvReloader(object):
         # By default, it's disabled on 32-bit platforms.
         DISABLE_INTEL_SVML = _readenv(
             "NUMBA_DISABLE_INTEL_SVML", int, IS_32BITS)
+
+        VECLIB = _readenv("NUMBA_VECLIB", optional_str, None)
 
         # Disable jit for debugging
         DISABLE_JIT = _readenv("NUMBA_DISABLE_JIT", int, 0)

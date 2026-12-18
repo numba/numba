@@ -39,6 +39,15 @@ for permanent use by adding::
 
     color_scheme: dark_bg
 
+NumPy availability
+------------------
+
+.. envvar:: NUMBA_NUMPY_AVAILABLE
+
+    If set to 0, Numba behaves as if NumPy is not installed: the NumPy ufunc
+    lowering registry is not installed. Defaults to whether NumPy can be found
+    in the current environment.
+
 Jit flags
 ---------
 
@@ -348,10 +357,49 @@ Compilation options
    by default on Sandy Bridge and Ivy Bridge architectures as it can sometimes
    result in slower code on those platforms.
 
+.. envvar:: NUMBA_VECLIB
+
+   Select a vector math library for LLVM to use when compiling a function with
+   ``@jit(enable_veclib=True)``. Set this variable before importing Numba.
+   Please note that this feature is experimental and using vector math libraries
+   can change the accuracy of results.
+
+   The value selects how a library is chosen:
+
+   * ``auto`` tries compatible libraries in order and selects the first one
+     that can be loaded. If none can be loaded, it selects ``NoLibrary``.
+   * ``NoLibrary`` disables vector library selection through this mechanism.
+   * A library name explicitly selects that library. Names are case-sensitive
+     and must be supported for the current platform and architecture.
+
+   See the vector math libraries section in :ref:`performance-tips` for
+   supported libraries, platform requirements, and the ``auto`` search order.
+
+   Numba checks that a library exports the symbols LLVM may use before selecting
+   it. A discovered library may be rejected if it lacks required symbols.
+   Symbol availability alone does not establish ABI compatibility.
+
+   Numba resolves the library only for compilations that opt in with
+   ``enable_veclib=True``. An unrecognized value raises ``ValueError``. An
+   explicit library that is unsupported, cannot be found, or cannot be loaded
+   raises ``RuntimeError``.
+
+   If this variable is unset, compilations that opt in with
+   ``enable_veclib=True`` use ``auto``, but Numba still checks whether to enable
+   legacy process-wide SVML at import. Explicitly setting this variable,
+   including to ``auto`` or ``NoLibrary``, skips that legacy check.
+
+   *Default value:* None
+
 .. envvar:: NUMBA_DISABLE_INTEL_SVML
 
-    If set to non-zero and Intel SVML is available, the use of SVML will be
-    disabled.
+   If set to non-zero, disable automatic process-wide SVML. This variable does
+   not affect per-function vector library selection.
+
+   .. deprecated:: 0.69.0
+      Automatic process-wide SVML is deprecated. To opt in to SVML on a
+      supported platform, please use ``@jit(enable_veclib=True)`` with
+      ``NUMBA_VECLIB=svml``. See :ref:`deprecation-automatic-svml`.
 
 .. envvar:: NUMBA_DISABLE_JIT
 

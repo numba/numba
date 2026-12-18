@@ -126,7 +126,6 @@ class CPUContext(BaseContext):
         from numba.np import npdatetime # noqa F401
 
         # Add target specific implementations
-        from numba.np import npyimpl
         from numba.cpython import cmathimpl, mathimpl, printimpl, randomimpl
         from numba.misc import cffiimpl
         from numba.experimental.jitclass.base import ClassBuilder as \
@@ -134,10 +133,16 @@ class CPUContext(BaseContext):
         self.install_registry(cmathimpl.registry)
         self.install_registry(cffiimpl.registry)
         self.install_registry(mathimpl.registry)
-        self.install_registry(npyimpl.registry)
         self.install_registry(printimpl.registry)
         self.install_registry(randomimpl.registry)
         self.install_registry(jitclassimpl.class_impl_registry)
+
+        if config.NUMPY_AVAILABLE:
+            from numba.np.np_init import np_init
+            # Installed explicitly here. In future, this may be handled via
+            # the standard extension mechanism once core numba is
+            # numpy-exclusive.
+            np_init()
 
         # load 3rd party extensions
         numba.core.entrypoints.init_all()
@@ -212,6 +217,7 @@ class CPUContext(BaseContext):
         return dictobject.build_map(self, builder, dict_type, item_types, items)
 
     def post_lowering(self, mod, library):
+        library.vector_library = self.veclib
         if self.fastmath:
             fastmathpass.rewrite_module(mod, self.fastmath)
 
@@ -323,6 +329,7 @@ _options_mixin = include_default_options(
     "no_cfunc_wrapper",
     "parallel",
     "fastmath",
+    "enable_veclib",
     "error_model",
     "inline",
     "forceinline",
@@ -333,6 +340,15 @@ _options_mixin = include_default_options(
 
 class CPUTargetOptions(_options_mixin, TargetOptions):
     def finalize(self, flags, options):
+        flags.inherit_if_not_set("enable_veclib")
+        if flags.enable_veclib:
+            from numba.core import vector_library
+            requested = config.VECLIB
+            if requested is None:
+                # Opting in without an environment setting uses auto selection.
+                requested = 'auto'
+            flags.veclib, _ = vector_library.resolve(requested)
+
         if not flags.is_set("enable_pyobject"):
             flags.enable_pyobject = True
 

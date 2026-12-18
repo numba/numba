@@ -196,6 +196,8 @@ def _try_enable_svml():
     """
     Tries to enable SVML if configuration permits use and the library is found.
     """
+    if config.VECLIB is not None:
+        return False
     if not config.DISABLE_INTEL_SVML:
         try:
             if sys.platform.startswith('linux'):
@@ -232,6 +234,12 @@ def _try_enable_svml():
 
             # All is well, detection function present and reports SVML is
             # compiled in, set the vector library to SVML.
+            warnings.warn(
+                "Automatic process-wide Intel SVML is deprecated. Use "
+                "@jit(enable_veclib=True) with NUMBA_VECLIB=svml (or auto) "
+                "instead.",
+                errors.NumbaDeprecationWarning,
+            )
             llvmlite.binding.set_option('SVML', '-vector-library=SVML')
             return True
         except Exception:
