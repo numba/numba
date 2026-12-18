@@ -218,6 +218,28 @@ class TestSerializationMisc(TestCase):
         # unpickled results are the same objects
         self.assertIs(got1, got2)
 
+    def test_runtime_build_excinfo_struct(self):
+        # The current format records a per-argument dynamic flag alongside
+        # the static arguments. The previous format instead marked dynamic
+        # arguments with a pickled llvmlite value placeholder.
+        from llvmlite import ir
+
+        from numba.core.serialize import runtime_build_excinfo_struct
+
+        loc = ("some_file.py", 123)
+        placeholder = ir.Constant(ir.IntType(64), 0)
+        old_format = dumps((ValueError, ("static", placeholder), loc))
+        exc, args, got_loc = runtime_build_excinfo_struct(old_format, (42,))
+        self.assertIs(exc, ValueError)
+        self.assertEqual(args, ("static", 42))
+        self.assertEqual(got_loc, loc)
+
+        new_format = dumps((ValueError, ("static", None), loc, (False, True)))
+        exc, args, got_loc = runtime_build_excinfo_struct(new_format, (42,))
+        self.assertIs(exc, ValueError)
+        self.assertEqual(args, ("static", 42))
+        self.assertEqual(got_loc, loc)
+
     def test_is_serializable(self):
         # Regular objects should work
         self.assertTrue(is_serializable({'key': 'value'}))
