@@ -1705,7 +1705,9 @@ def nan_min_max_factory(comparison_op, is_complex_dtype):
             return_val = next(it).take(0)
             for view in it:
                 v = view.item()
-                if np.isnan(return_val.real) and not np.isnan(v.real):
+                if np.isnan(v):
+                    continue
+                if np.isnan(return_val):
                     return_val = v
                 else:
                     if comparison_op(v.real, return_val.real):
