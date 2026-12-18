@@ -47,7 +47,7 @@ class _Cache(metaclass=ABCMeta):
         """
 
     @abstractmethod
-    def load_overload(self, sig, target_context):
+    def load_overload(self, sig, target_context, *, flags=None):
         """
         Load an overload for the given signature using the target context.
         The saved object must be returned if successful, None if not found
@@ -55,7 +55,7 @@ class _Cache(metaclass=ABCMeta):
         """
 
     @abstractmethod
-    def save_overload(self, sig, data):
+    def save_overload(self, sig, data, *, flags=None):
         """
         Save the overload for the given signature.
         """
@@ -84,10 +84,10 @@ class NullCache(_Cache):
     def cache_path(self):
         return None
 
-    def load_overload(self, sig, target_context):
+    def load_overload(self, sig, target_context, *, flags=None):
         pass
 
-    def save_overload(self, sig, cres):
+    def save_overload(self, sig, cres, *, flags=None):
         pass
 
     def enable(self):
@@ -777,7 +777,7 @@ class Cache(_Cache):
     def flush(self):
         self._cache_file.flush()
 
-    def load_overload(self, sig, target_context):
+    def load_overload(self, sig, target_context, *, flags=None):
         """
         Load and recreate the cached object for the given signature,
         using the *target_context*.
@@ -785,32 +785,36 @@ class Cache(_Cache):
         # Refresh the context to ensure it is initialized
         target_context.refresh()
         with self._guard_against_spurious_io_errors():
-            return self._load_overload(sig, target_context)
+            return self._load_overload(sig, target_context, flags=flags)
         # None returned if the `with` block swallows an exception
 
-    def _load_overload(self, sig, target_context):
+    def _load_overload(self, sig, target_context, *, flags):
         if not self._enabled:
             return
-        key = self._index_key(sig, target_context.codegen())
+        key = self._index_key(sig, target_context.codegen(), flags=flags)
+        if key is None:
+            return
         data = self._cache_file.load(key)
         if data is not None:
             data = self._impl.rebuild(target_context, data)
         return data
 
-    def save_overload(self, sig, data):
+    def save_overload(self, sig, data, *, flags=None):
         """
         Save the data for the given signature in the cache.
         """
         with self._guard_against_spurious_io_errors():
-            self._save_overload(sig, data)
+            self._save_overload(sig, data, flags=flags)
 
-    def _save_overload(self, sig, data):
+    def _save_overload(self, sig, data, *, flags):
         if not self._enabled:
             return
         if not self._impl.check_cachable(data):
             return
         self._impl.locator.ensure_cache_path()
-        key = self._index_key(sig, data.codegen)
+        key = self._index_key(sig, data.codegen, flags=flags)
+        if key is None:
+            return
         data = self._impl.reduce(data)
         self._cache_file.save(key, data)
 
@@ -828,7 +832,7 @@ class Cache(_Cache):
             # No such conditions under non-Windows OSes
             yield
 
-    def _index_key(self, sig, codegen):
+    def _index_key(self, sig, codegen, *, flags=None):
         """
         Compute index key for the given signature and codegen.
         It includes a description of the OS, target architecture and hashes of
@@ -854,6 +858,12 @@ class FunctionCache(Cache):
     Implements Cache that saves and loads CompileResult objects.
     """
     _impl_class = CompileResultCacheImpl
+
+    def _index_key(self, sig, codegen, *, flags=None):
+        flags_key = None if flags is None else flags.cache_key()
+        if flags_key is None:
+            return None
+        return super()._index_key(sig, codegen) + (flags_key,)
 
 
 # Remember used cache filename prefixes.
@@ -884,8 +894,7 @@ def make_library_cache(prefix):
             super().__init__(py_func)
             self._kernel_symbol = kernel_symbol
 
-        def _index_key(self, sig, codegen):
+        def _index_key(self, sig, codegen, *, flags=None):
             return super()._index_key(sig, codegen) + (self._kernel_symbol,)
 
     return LibraryCache
-

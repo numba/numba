@@ -116,6 +116,7 @@ class UFuncDispatcher(serialize.ReduceMixin):
         topt = self.targetoptions.copy()
         topt.update(targetoptions)
 
+        config.reload_config()
         flags = compiler.Flags()
         self.targetdescr.options.parse_as_flags(flags, topt)
 
@@ -150,10 +151,12 @@ class UFuncDispatcher(serialize.ReduceMixin):
 
         # Use cache and compiler in a critical section
         with global_compiler_lock:
-            with targetconfig.ConfigStack().enter(flags.copy()):
+            cache_flags = flags.copy()
+            with targetconfig.ConfigStack().enter(cache_flags):
                 with store_overloads_on_success():
                     # attempt look up of existing
-                    cres = self.cache.load_overload(sig, targetctx)
+                    cres = self.cache.load_overload(sig, targetctx,
+                                                    flags=cache_flags)
                     if cres is not None:
                         return cres
 
@@ -165,7 +168,7 @@ class UFuncDispatcher(serialize.ReduceMixin):
                                                   flags=flags, locals=locals)
 
                     # cache lookup failed before so safe to save
-                    self.cache.save_overload(sig, cres)
+                    self.cache.save_overload(sig, cres, flags=cache_flags)
 
                     return cres
 

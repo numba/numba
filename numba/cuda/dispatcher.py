@@ -568,13 +568,13 @@ class CUDACache(Cache):
     """
     _impl_class = CUDACacheImpl
 
-    def load_overload(self, sig, target_context):
+    def load_overload(self, sig, target_context, *, flags=None):
         # Loading an overload refreshes the context to ensure it is
         # initialized. To initialize the correct (i.e. CUDA) target, we need to
         # enforce that the current target is the CUDA target.
         from numba.core.target_extension import target_override
         with target_override('cuda'):
-            return super().load_overload(sig, target_context)
+            return super().load_overload(sig, target_context, flags=flags)
 
 
 class CUDADispatcher(Dispatcher, serialize.ReduceMixin):
