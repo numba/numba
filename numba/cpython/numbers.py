@@ -1198,9 +1198,10 @@ def complex_div_impl(context, builder, sig, args):
 
 
 def mixed_complex_impl(kernel):
+    kernel = register_jitable(kernel)
+
     def imp(context, builder, sig, args):
-        res = context.compile_internal(builder, kernel, sig, args)
-        return impl_ret_untracked(context, builder, sig.return_type, res)
+        return _resolve_and_call(context, builder, kernel, sig, args)
     return imp
 
 

@@ -235,11 +235,13 @@ class TestComplexFastmath(TestCase):
              complex(-math.inf, math.nan)),
             (lambda z, w: z / w, (0j, complex(math.inf, math.inf)), None),
             (lambda z: abs(z), (complex(math.inf, math.nan),), None),
+            (lambda x, z: x / z, (1.0, complex(math.inf, math.nan)), None),
         ]
         warmups = [
             (lambda z, w: z * w, (1 + 1j, 2 + 1j)),
             (lambda z, w: z / w, (1 + 1j, 2 + 1j)),
             (lambda z: abs(z), (1 + 1j,)),
+            (lambda x, z: x / z, (1.0, 1 + 1j)),
         ]
 
         def warm_up():
