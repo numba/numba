@@ -306,11 +306,15 @@ public:
     /* Whether to fold named arguments and default values
       (false for lifted loops) */
     int fold_args;
-    /* Whether the last positional argument is a stararg */
+    /* Whether there is a stararg (it follows the positional parameters) */
     int has_stararg;
+    /* Number of positional-only parameters (they come first) */
+    int n_posonly;
+    /* Number of positional-or-keyword parameters (they follow) */
+    int n_pos_or_kw;
     /* Tuple of argument names */
     PyObject *argnames;
-    /* Tuple of default values */
+    /* Tuple of default values, one per parameter (None if no default) */
     PyObject *defargs;
     /* Number of arguments to function */
     int argct;
@@ -405,17 +409,25 @@ Dispatcher_init(Dispatcher *self, PyObject *args, PyObject *kwds)
     void *tmaddr;
     int argct;
     int can_fallback;
-    int has_stararg = 0;
-    int exact_match_required = 0;
+    int has_stararg;
+    int exact_match_required;
 
-    if (!PyArg_ParseTuple(args, "OiiO!O!i|ii", &tmaddrobj, &argct,
+    if (!PyArg_ParseTuple(args, "OiiO!O!iiiii", &tmaddrobj, &argct,
                           &self->fold_args,
                           &PyTuple_Type, &self->argnames,
                           &PyTuple_Type, &self->defargs,
                           &can_fallback,
                           &has_stararg,
-                          &exact_match_required
+                          &exact_match_required,
+                          &self->n_posonly,
+                          &self->n_pos_or_kw
                          )) {
+        return -1;
+    }
+    if (self->fold_args &&
+        PyTuple_GET_SIZE(self->defargs) != PyTuple_GET_SIZE(self->argnames)) {
+        PyErr_SetString(PyExc_ValueError,
+                        "defargs must have one entry per argument name");
         return -1;
     }
     Py_INCREF(self->argnames);
@@ -1257,16 +1269,15 @@ find_named_args(Dispatcher *self, PyObject **pargs, PyObject **pkws)
     Py_ssize_t pos_args = PyTuple_GET_SIZE(oldargs);
     Py_ssize_t named_args, total_args, i;
     Py_ssize_t func_args = PyTuple_GET_SIZE(self->argnames);
-    Py_ssize_t defaults = PyTuple_GET_SIZE(self->defargs);
-    /* Last parameter with a default value */
-    Py_ssize_t last_def = (self->has_stararg)
-                          ? func_args - 2
-                          : func_args - 1;
-    /* First parameter with a default value */
-    Py_ssize_t first_def = last_def - defaults + 1;
+    Py_ssize_t n_pos = self->n_posonly + self->n_pos_or_kw;
     /* Minimum number of required arguments */
-    Py_ssize_t minargs = first_def;
+    Py_ssize_t minargs = 0;
 
+    for (i = 0; i < func_args; i++) {
+        if (PyTuple_GET_ITEM(self->defargs, i) == Py_None &&
+            !(self->has_stararg && i == n_pos))
+            minargs++;
+    }
     if (kws != NULL)
         named_args = PyDict_Size(kws);
     else
@@ -1289,72 +1300,83 @@ find_named_args(Dispatcher *self, PyObject **pargs, PyObject **pkws)
                          (int) minargs, (int) total_args);
         return -1;
     }
+    else if (!self->has_stararg && pos_args > n_pos) {
+        PyErr_Format(PyExc_TypeError,
+                     "too many positional arguments: expected at most %d, "
+                     "got %d", (int) n_pos, (int) pos_args);
+        return -1;
+    }
     newargs = PyTuple_New(func_args);
     if (!newargs)
         return -1;
-    /* First pack the stararg */
+    for (i = 0; i < pos_args && i < n_pos; i++) {
+        PyObject *value = PyTuple_GET_ITEM(oldargs, i);
+        Py_INCREF(value);
+        PyTuple_SET_ITEM(newargs, i, value);
+    }
+    /* The stararg follows the positional parameters */
     if (self->has_stararg) {
-        Py_ssize_t stararg_size = Py_MAX(0, pos_args - func_args + 1);
-        PyObject *stararg = PyTuple_New(stararg_size);
+        PyObject *stararg = PyTuple_GetSlice(oldargs, n_pos, pos_args);
         if (!stararg) {
             Py_DECREF(newargs);
             return -1;
         }
-        for (i = 0; i < stararg_size; i++) {
-            PyObject *value = PyTuple_GET_ITEM(oldargs, func_args - 1 + i);
-            Py_INCREF(value);
-            PyTuple_SET_ITEM(stararg, i, value);
-        }
-        /* Put it in last position */
-        PyTuple_SET_ITEM(newargs, func_args - 1, stararg);
-
+        PyTuple_SET_ITEM(newargs, n_pos, stararg);
     }
-    for (i = 0; i < pos_args; i++) {
-        PyObject *value = PyTuple_GET_ITEM(oldargs, i);
-        if (self->has_stararg && i >= func_args - 1) {
-            /* Skip stararg */
-            break;
+
+    /* Fill the remaining parameters from named arguments or default values */
+    for (i = 0; i < func_args; i++) {
+        PyObject *name = PyTuple_GET_ITEM(self->argnames, i);
+        PyObject *value = NULL;
+        if (PyTuple_GET_ITEM(newargs, i) != NULL)
+            continue;
+        if (kws != NULL && i >= self->n_posonly)
+            value = PyDict_GetItem(kws, name);
+        if (value != NULL) {
+            named_args--;
+        }
+        else {
+            value = PyTuple_GET_ITEM(self->defargs, i);
+            if (value == Py_None) {
+                PyErr_Format(PyExc_TypeError,
+                             "missing argument '%s'",
+                             PyString_AsString(name));
+                Py_DECREF(newargs);
+                return -1;
+            }
         }
         Py_INCREF(value);
         PyTuple_SET_ITEM(newargs, i, value);
     }
-
-    /* Iterate over missing positional arguments, try to find them in
-       named arguments or default values. */
-    for (i = pos_args; i < func_args; i++) {
-        PyObject *name = PyTuple_GET_ITEM(self->argnames, i);
-        if (self->has_stararg && i >= func_args - 1) {
-            /* Skip stararg */
-            break;
-        }
-        if (kws != NULL) {
-            /* Named argument? */
-            PyObject *value = PyDict_GetItem(kws, name);
-            if (value != NULL) {
-                Py_INCREF(value);
-                PyTuple_SET_ITEM(newargs, i, value);
-                named_args--;
-                continue;
+    if (named_args) {
+        /* Find a keyword argument that was not consumed and explain why */
+        PyObject *key, *value;
+        Py_ssize_t pos = 0;
+        while (PyDict_Next(kws, &pos, &key, &value)) {
+            Py_ssize_t idx = PySequence_Index(self->argnames, key);
+            if (idx < 0) {
+                PyErr_Clear();
+            }
+            if (idx < 0 || (self->has_stararg && idx == n_pos)) {
+                PyErr_Format(PyExc_TypeError,
+                             "got an unexpected keyword argument '%U'", key);
+                break;
+            }
+            if (idx < self->n_posonly) {
+                PyErr_Format(PyExc_TypeError,
+                             "got some positional-only arguments passed as "
+                             "keyword arguments: '%U'", key);
+                break;
+            }
+            if (idx < pos_args && idx < n_pos) {
+                PyErr_Format(PyExc_TypeError,
+                             "got multiple values for argument '%U'", key);
+                break;
             }
         }
-        if (i >= first_def && i <= last_def) {
-            /* Argument has a default value? */
-            PyObject *value = PyTuple_GET_ITEM(self->defargs, i - first_def);
-            Py_INCREF(value);
-            PyTuple_SET_ITEM(newargs, i, value);
-            continue;
-        }
-        else if (i < func_args - 1 || !self->has_stararg) {
-            PyErr_Format(PyExc_TypeError,
-                         "missing argument '%s'",
-                         PyString_AsString(name));
-            Py_DECREF(newargs);
-            return -1;
-        }
-    }
-    if (named_args) {
-        PyErr_Format(PyExc_TypeError,
-                     "some keyword arguments unexpected");
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_TypeError,
+                            "some keyword arguments unexpected");
         Py_DECREF(newargs);
         return -1;
     }

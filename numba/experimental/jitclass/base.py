@@ -58,24 +58,25 @@ def _mangle_attr(name):
 # Class object
 
 _ctor_template = """
-def ctor({args}):
+def ctor({params}):
     return __numba_cls_({args})
 """
 
 
 def _getargs(fn_sig):
     """
-    Returns list of positional and keyword argument names in order.
+    Returns lists of positional and keyword-only argument names in order.
     """
-    params = fn_sig.parameters
-    args = []
-    for k, v in params.items():
-        if (v.kind & v.POSITIONAL_OR_KEYWORD) == v.POSITIONAL_OR_KEYWORD:
+    args, kwonly = [], []
+    for k, v in fn_sig.parameters.items():
+        if v.kind == v.POSITIONAL_OR_KEYWORD:
             args.append(k)
+        elif v.kind == v.KEYWORD_ONLY:
+            kwonly.append(k)
         else:
             msg = "%s argument type unsupported in jitclass" % v.kind
             raise errors.UnsupportedError(msg)
-    return args
+    return args, kwonly
 
 
 @disable_pickling
@@ -103,9 +104,13 @@ class JitClassType(type):
         init_sig = utils.pysignature(init)
         # get postitional and keyword arguments
         # offset by one to exclude the `self` arg
-        args = _getargs(init_sig)[1:]
+        args, kwonly = _getargs(init_sig)
+        args = args[1:]
+        params = args + (['*'] + kwonly if kwonly else [])
+        args = args + [f'{k}={k}' for k in kwonly]
         cls._ctor_sig = init_sig
-        ctor_source = _ctor_template.format(args=', '.join(args))
+        ctor_source = _ctor_template.format(params=', '.join(params),
+                                            args=', '.join(args))
         glbls = {"__numba_cls_": cls}
         exec(ctor_source, glbls)
         ctor = glbls['ctor']
@@ -273,8 +278,10 @@ class ConstructorTemplate(templates.AbstractTemplate):
                 f"__init__() should return None, not '{sig.return_type}'")
 
         # Actual constructor returns an instance value (not None)
-        out = templates.signature(instance_type, *sig.args[1:])
-        return out
+        pysig = sig.pysig.replace(
+            parameters=list(sig.pysig.parameters.values())[1:])
+        return templates.Signature(instance_type, sig.args[1:], recvr=None,
+                                   pysig=pysig)
 
 
 def _drop_ignored_attrs(dct):
