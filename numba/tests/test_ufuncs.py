@@ -8,7 +8,7 @@ import operator
 import numpy as np
 
 import unittest
-from numba import guvectorize, njit, typeof, vectorize
+from numba import guvectorize, jit, njit, typeof, vectorize
 from numba.core import types
 from numba.np.numpy_support import from_dtype
 from numba.core.errors import LoweringError, TypingError
@@ -1326,6 +1326,20 @@ class TestScalarUFuncs(TestCase):
                (types.int64,), (types.uint64,),
                (types.float32,), (types.float64,)]
         self.run_ufunc(_func, tys, vals)
+
+    def test_sqrt_large_complex(self):
+        @jit
+        def sqrt(z):
+            return np.sqrt(z)
+
+        for dtype, prec in ((np.complex64, 'single'),
+                            (np.complex128, 'double')):
+            with self.subTest(dtype=dtype):
+                value = np.finfo(dtype).max
+                expected = np.sqrt(value / 2)
+                got = sqrt(dtype(1j * value))
+                self.assertPreciseEqual(got, complex(expected, expected),
+                                        prec=prec)
 
     def test_scalar_binary_uniform_ufunc(self):
         def _func(x,y):
