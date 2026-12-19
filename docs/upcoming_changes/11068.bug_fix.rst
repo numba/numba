@@ -1,0 +1,7 @@
+Fix ``prange`` loop bounds narrower than ``intp`` being sign-extended
+---------------------------------------------------------------------
+
+``prange`` loops whose start or stop value has an unsigned integer type
+narrower than ``intp`` (for example ``uint8`` or ``uint16``) with the top bit
+set were treated as negative values and ran the wrong number of iterations.
+The bounds are now converted according to their own type.
