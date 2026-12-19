@@ -1,0 +1,10 @@
+Fix scalar handing in ``np.argmin``
+-----------------------------------
+
+Fixes scalar handling in ``np.argmin`` function.
+Previously, this function would fail when called with
+scalar inputs (scalar has no dtype).
+Now scalar arguments are handled properly:
+- Covers Int, bool, float, complex, timedelta, datetime
+- Returns np.int64 of 0th index consistent with numpy
+- Handles axes identically array cases
