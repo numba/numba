@@ -3745,6 +3745,33 @@ class TestPrangeBasic(TestPrangeBase):
         self.prange_tester(test_impl, scheduler_type='unsigned',
                            check_fastmath=True)
 
+    def test_prange_unsigned_bounds(self):
+        # Loop bounds narrower than the machine word must be extended
+        # according to their signedness (issue #11061).
+        @njit(parallel=True)
+        def count_and_sum(start, stop):
+            n = 0
+            t = 0
+            for i in prange(start, stop):
+                n += 1
+                t += i
+            return n, t
+
+        for dtype, pairs in [
+            (np.uint8, [(0, 127), (0, 128), (0, 255), (128, 130),
+                        (250, 255), (130, 128)]),
+            (np.uint16, [(0, 40000), (32760, 32780), (65530, 65535)]),
+            (np.uint32, [(0, 3000), (2147483640, 2147483660),
+                         (4294967290, 4294967295)]),
+            (np.int8, [(-128, 127), (-5, 5)]),
+        ]:
+            for start, stop in pairs:
+                with self.subTest(dtype=dtype.__name__, start=start, stop=stop):
+                    got = count_and_sum(dtype(start), dtype(stop))
+                    expected = (max(0, stop - start),
+                                sum(range(start, stop)))
+                    self.assertEqual(tuple(int(x) for x in got), expected)
+
     def test_prange02(self):
         def test_impl():
             n = 4
