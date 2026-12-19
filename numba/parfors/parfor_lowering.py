@@ -1703,7 +1703,8 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
     # loadvars for loop_ranges
     def load_range(v):
         if isinstance(v, ir.Var):
-            return lowerer.loadvar(v.name)
+            ty = lowerer.fndesc.typemap[v.name]
+            return context.cast(builder, lowerer.loadvar(v.name), ty, types.intp)
         else:
             return context.get_constant(types.uintp, v)
 
