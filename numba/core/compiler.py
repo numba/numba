@@ -5,7 +5,6 @@ from numba.core.tracing import event
 
 from numba.core import (errors, interpreter, bytecode, postproc, config,
                         callconv, cpu, vector_library)
-from numba.parfors.parfor import ParforDiagnostics
 from numba.core.errors import CompilerError
 from numba.core.environment import lookup_environment
 
@@ -25,15 +24,12 @@ from numba.core.untyped_passes import (ExtractByteCode, TranslateByteCode,
                                        )
 
 from numba.core.typed_passes import (NopythonTypeInference, AnnotateTypes,
-                                     NopythonRewrites, PreParforPass,
-                                     ParforPass, DumpParforDiagnostics,
+                                     NopythonRewrites,
                                      IRLegalization, NoPythonBackend,
                                      InlineOverloads, PreLowerStripPhis,
-                                     NativeLowering, NativeParforLowering,
+                                     NativeLowering,
                                      NoPythonSupportedFeatureValidation,
-                                     ParforFusionPass, ParforPreLoweringPass
                                      )
-
 from numba.core.object_mode_passes import (ObjectModeFrontEnd,
                                            ObjectModeBackEnd)
 from numba.core.targetconfig import TargetConfig, Option, ConfigStack
@@ -432,6 +428,8 @@ class CompilerBase(object):
         self.state.pipeline = self
 
         # parfor diagnostics info, add to metadata
+        from numba.parfors.parfor import ParforDiagnostics
+
         self.state.parfor_diagnostics = ParforDiagnostics()
         self.state.metadata['parfor_diagnostics'] = \
             self.state.parfor_diagnostics
@@ -568,6 +566,9 @@ class DefaultPassBuilder(object):
 
     @staticmethod
     def define_nopython_lowering_pipeline(state, name='nopython_lowering'):
+        from numba.parfors.parfor_passes import (
+            NativeParforLowering, DumpParforDiagnostics
+        )
         pm = PassManager(name)
         # legalise
         pm.add_pass(NoPythonSupportedFeatureValidation,
@@ -589,6 +590,10 @@ class DefaultPassBuilder(object):
     @staticmethod
     def define_parfor_gufunc_nopython_lowering_pipeline(
             state, name='parfor_gufunc_nopython_lowering'):
+        from numba.parfors.parfor_passes import (
+            NativeParforLowering
+        )
+
         pm = PassManager(name)
         # legalise
         pm.add_pass(NoPythonSupportedFeatureValidation,
@@ -609,6 +614,9 @@ class DefaultPassBuilder(object):
     @staticmethod
     def define_typed_pipeline(state, name="typed"):
         """Returns the typed part of the nopython pipeline"""
+        from numba.parfors.parfor_passes import (
+            ParforPass, ParforFusionPass, PreParforPass, ParforPreLoweringPass
+        )
         pm = PassManager(name)
         # typing
         pm.add_pass(NopythonTypeInference, "nopython frontend")
@@ -633,6 +641,9 @@ class DefaultPassBuilder(object):
     @staticmethod
     def define_parfor_gufunc_pipeline(state, name="parfor_gufunc_typed"):
         """Returns the typed part of the nopython pipeline"""
+        from numba.parfors.parfor_passes import (
+            ParforPreLoweringPass
+        )
         pm = PassManager(name)
         assert state.func_ir
         pm.add_pass(IRProcessing, "processing IR")
