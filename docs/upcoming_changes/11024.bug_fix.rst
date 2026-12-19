@@ -1,0 +1,8 @@
+Fix overlapping ``out`` array in ``np.dot``
+-------------------------------------------
+
+Calling ``np.dot(a, b, out=out)`` in ``@jit``-compiled functions when ``out``
+aliases or overlaps ``a`` or ``b`` in memory no longer corrupts ``out``. Numba
+now detects memory overlap before invoking BLAS and buffers the output when an
+overlap is present while keeping the zero-allocation fast path for
+non-overlapping calls.

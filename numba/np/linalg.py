@@ -18,7 +18,8 @@ from numba.core.extending import intrinsic, overload, register_jitable
 from numba.core import types, cgutils, config
 from numba.core.errors import TypingError, NumbaTypeError, \
     NumbaPerformanceWarning
-from .arrayobj import make_array, _empty_nd_impl, array_copy
+from .arrayobj import (make_array, _empty_nd_impl, array_copy,
+                       get_array_memory_extents, extents_may_overlap)
 from numba.np import numpy_support as np_support
 from numba import _helperlib
 
@@ -358,6 +359,43 @@ def make_contiguous(context, builder, sig, args):
     yield signature(sig.return_type, *newtys), tuple(newargs)
     for ty, val in copies:
         context.nrt.decref(builder, ty, val)
+
+
+@contextlib.contextmanager
+def _ensure_non_overlapping_out(context, builder, xty, x, x_shapes,
+                                yty, y, y_shapes, outty, out, out_shapes):
+    x_strides = cgutils.unpack_tuple(builder, x.strides)
+    y_strides = cgutils.unpack_tuple(builder, y.strides)
+    out_strides = cgutils.unpack_tuple(builder, out.strides)
+    x_start, x_end = get_array_memory_extents(
+        context, builder, xty, x, x_shapes, x_strides, x.data
+    )
+    y_start, y_end = get_array_memory_extents(
+        context, builder, yty, y, y_shapes, y_strides, y.data
+    )
+    out_start, out_end = get_array_memory_extents(
+        context, builder, outty, out, out_shapes, out_strides, out.data
+    )
+    overlaps = builder.or_(
+        extents_may_overlap(context, builder, x_start, x_end,
+                            out_start, out_end),
+        extents_may_overlap(context, builder, y_start, y_end,
+                            out_start, out_end),
+    )
+
+    out_data_ptr = cgutils.alloca_once_value(builder, out.data)
+    with builder.if_then(overlaps, likely=False):
+        allocsize = builder.mul(out.itemsize, out.nitems)
+        tmp = context.nrt.allocate(builder, allocsize)
+        builder.store(builder.bitcast(tmp, out.data.type), out_data_ptr)
+
+    yield builder.load(out_data_ptr)
+
+    with builder.if_then(overlaps, likely=False):
+        tmp_data = builder.load(out_data_ptr)
+        cgutils.raw_memcpy(builder, out.data, tmp_data,
+                           out.nitems, out.itemsize)
+        context.nrt.free(builder, builder.bitcast(tmp_data, ll_void_p))
 
 
 def check_c_int(context, builder, n):
@@ -749,8 +787,12 @@ def dot_3_vm(context, builder, sig, args):
             cgutils.memset(builder, out.data,
                            builder.mul(out.itemsize, out.nitems), 0)
         with nonempty:
-            call_xxgemv(context, builder, do_trans, mty, m_shapes, m_data,
-                        v_data, out.data)
+            with _ensure_non_overlapping_out(
+                context, builder, xty, x, x_shapes, yty, y, y_shapes,
+                outty, out, out_shapes
+            ) as out_data:
+                call_xxgemv(context, builder, do_trans, mty, m_shapes, m_data,
+                            v_data, out_data)
 
     return impl_ret_borrowed(context, builder, sig.return_type,
                              out._getvalue())
@@ -795,7 +837,6 @@ def dot_3_mm(context, builder, sig, args):
 
     x_data = x.data
     y_data = y.data
-    out_data = out.data
 
     # If eliminated dimension is zero, set all entries to zero and return
     zero = context.get_constant(types.intp, 0)
@@ -808,38 +849,45 @@ def dot_3_mm(context, builder, sig, args):
             cgutils.memset(builder, out.data,
                            builder.mul(out.itemsize, out.nitems), 0)
         with nonempty:
-            # Check if any of the operands is really a 1-d vector represented
-            # as a (1, k) or (k, 1) 2-d array.  In those cases, it is pessimal
-            # to call the generic matrix * matrix product BLAS function.
-            one = context.get_constant(types.intp, 1)
-            is_left_vec = builder.icmp_signed('==', m, one)
-            is_right_vec = builder.icmp_signed('==', n, one)
+            with _ensure_non_overlapping_out(
+                context, builder, xty, x, x_shapes, yty, y, y_shapes,
+                outty, out, out_shapes
+            ) as out_data:
+                # Check if any of the operands is really a 1-d vector
+                # represented as a (1, k) or (k, 1) 2-d array.  In those cases,
+                # it is pessimal to call the generic matrix * matrix product
+                # BLAS function.
+                one = context.get_constant(types.intp, 1)
+                is_left_vec = builder.icmp_signed('==', m, one)
+                is_right_vec = builder.icmp_signed('==', n, one)
 
-            with builder.if_else(is_right_vec) as (r_vec, r_mat):
-                with r_vec:
-                    with builder.if_else(is_left_vec) as (v_v, m_v):
-                        with v_v:
-                            # V * V
-                            call_xxdot(context, builder, False, dtype,
-                                       k, x_data, y_data, out_data)
-                        with m_v:
-                            # M * V
-                            do_trans = xty.layout == outty.layout
-                            call_xxgemv(context, builder, do_trans,
-                                        xty, x_shapes, x_data, y_data, out_data)
-                with r_mat:
-                    with builder.if_else(is_left_vec) as (v_m, m_m):
-                        with v_m:
-                            # V * M
-                            do_trans = yty.layout != outty.layout
-                            call_xxgemv(context, builder, do_trans,
-                                        yty, y_shapes, y_data, x_data, out_data)
-                        with m_m:
-                            # M * M
-                            call_xxgemm(context, builder,
-                                        xty, x_shapes, x_data,
-                                        yty, y_shapes, y_data,
-                                        outty, out_shapes, out_data)
+                with builder.if_else(is_right_vec) as (r_vec, r_mat):
+                    with r_vec:
+                        with builder.if_else(is_left_vec) as (v_v, m_v):
+                            with v_v:
+                                # V * V
+                                call_xxdot(context, builder, False, dtype,
+                                           k, x_data, y_data, out_data)
+                            with m_v:
+                                # M * V
+                                do_trans = xty.layout == outty.layout
+                                call_xxgemv(context, builder, do_trans,
+                                            xty, x_shapes, x_data, y_data,
+                                            out_data)
+                    with r_mat:
+                        with builder.if_else(is_left_vec) as (v_m, m_m):
+                            with v_m:
+                                # V * M
+                                do_trans = yty.layout != outty.layout
+                                call_xxgemv(context, builder, do_trans,
+                                            yty, y_shapes, y_data, x_data,
+                                            out_data)
+                            with m_m:
+                                # M * M
+                                call_xxgemm(context, builder,
+                                            xty, x_shapes, x_data,
+                                            yty, y_shapes, y_data,
+                                            outty, out_shapes, out_data)
 
     return impl_ret_borrowed(context, builder, sig.return_type,
                              out._getvalue())
