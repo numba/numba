@@ -4726,6 +4726,52 @@ class TestParforChunksizing(TestCase):
         msg = "The parallel chunksize must be an integer"
         self.assertIn(msg, str(raised.exception))
 
+    def test_parallel_chunksize_large_values(self):
+        if types.uintp.bitwidth < 64:
+            self.skipTest("64-bit platform required")
+
+        val = 2**32 + 1
+        old = set_parallel_chunksize(val)
+        self.assertEqual(old, 0)
+        self.assertEqual(get_parallel_chunksize(), val)
+        self.assertEqual(set_parallel_chunksize(0), val)
+
+        maxval = types.uintp.maxval
+        set_parallel_chunksize(maxval)
+        self.assertEqual(get_parallel_chunksize(), maxval)
+        self.assertEqual(set_parallel_chunksize(0), maxval)
+
+        with self.assertRaises(OverflowError):
+            set_parallel_chunksize(maxval + 1)
+
+        @numba.jit
+        def get_cs():
+            return get_parallel_chunksize()
+
+        @numba.jit
+        def set_cs(x):
+            return set_parallel_chunksize(x)
+
+        self.assertEqual(set_cs(np.uint64(val)), 0)
+        self.assertEqual(get_cs(), val)
+        self.assertEqual(get_parallel_chunksize(), val)
+        self.assertEqual(set_cs(np.uint64(0)), val)
+        self.assertEqual(get_cs(), 0)
+
+        with numba.parallel_chunksize(val):
+            self.assertEqual(get_parallel_chunksize(), val)
+        self.assertEqual(get_parallel_chunksize(), 0)
+
+        @numba.jit(parallel=True)
+        def count_prange(lo, hi):
+            total = 0
+            for i in prange(lo, hi):
+                total += 1
+            return total
+
+        with numba.parallel_chunksize(val):
+            self.assertEqual(count_prange(0, 16), 16)
+
 
 @skip_parfors_unsupported
 @x86_only
