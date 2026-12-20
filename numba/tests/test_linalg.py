@@ -189,14 +189,16 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
 
         # Mismatching sizes
         m, n = 2, 3
-        a = self.sample_matrix(m, n - 1, np.float64)
-        b = self.sample_vector(n, np.float64)
-        self.assert_mismatching_sizes(cfunc2, (a, b))
-        self.assert_mismatching_sizes(cfunc2, (b, a.T))
+        for a_cols, b_len in [(n - 1, n), (0, n), (n, 0)]:
+            a = self.sample_matrix(m, a_cols, np.float64)
+            b = self.sample_vector(b_len, np.float64)
+            self.assert_mismatching_sizes(cfunc2, (a, b))
+            self.assert_mismatching_sizes(cfunc2, (b, a.T))
+            if pyfunc3 is not None:
+                out = np.empty(m, np.float64)
+                self.assert_mismatching_sizes(cfunc3, (a, b, out))
+                self.assert_mismatching_sizes(cfunc3, (b, a.T, out))
         if pyfunc3 is not None:
-            out = np.empty(m, np.float64)
-            self.assert_mismatching_sizes(cfunc3, (a, b, out))
-            self.assert_mismatching_sizes(cfunc3, (b, a.T, out))
             a = self.sample_matrix(m, m, np.float64)
             b = self.sample_vector(m, np.float64)
             out = np.empty(m - 1, np.float64)
@@ -261,12 +263,14 @@ class TestProduct(EnableNRTStatsMixin, TestCase):
 
         # Mismatching sizes
         m, n, k = 2, 3, 4
-        a = self.sample_matrix(m, k - 1, np.float64)
-        b = self.sample_matrix(k, n, np.float64)
-        self.assert_mismatching_sizes(cfunc2, (a, b))
+        for a_cols, b_rows in [(k - 1, k), (0, k), (k, 0)]:
+            a = self.sample_matrix(m, a_cols, np.float64)
+            b = self.sample_matrix(b_rows, n, np.float64)
+            self.assert_mismatching_sizes(cfunc2, (a, b))
+            if pyfunc3 is not None:
+                out = np.empty((m, n), np.float64)
+                self.assert_mismatching_sizes(cfunc3, (a, b, out))
         if pyfunc3 is not None:
-            out = np.empty((m, n), np.float64)
-            self.assert_mismatching_sizes(cfunc3, (a, b, out))
             a = self.sample_matrix(m, k, np.float64)
             b = self.sample_matrix(k, n, np.float64)
             out = np.empty((m, n - 1), np.float64)
