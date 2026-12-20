@@ -14,7 +14,7 @@ import os
 import sys
 import warnings
 from threading import RLock as threadRLock
-from ctypes import CFUNCTYPE, c_int, CDLL, POINTER, c_uint
+from ctypes import CFUNCTYPE, c_int, c_size_t, CDLL, POINTER, c_uint
 
 import numpy as np
 
@@ -551,10 +551,10 @@ def _load_threading_functions(lib):
     ll.add_symbol('get_parallel_chunksize', lib.get_parallel_chunksize)
     ll.add_symbol('get_sched_size', lib.get_sched_size)
     global _set_parallel_chunksize
-    _set_parallel_chunksize = CFUNCTYPE(c_uint,
-                                        c_uint)(lib.set_parallel_chunksize)
+    _set_parallel_chunksize = CFUNCTYPE(c_size_t,
+                                        c_size_t)(lib.set_parallel_chunksize)
     global _get_parallel_chunksize
-    _get_parallel_chunksize = CFUNCTYPE(c_uint)(lib.get_parallel_chunksize)
+    _get_parallel_chunksize = CFUNCTYPE(c_size_t)(lib.get_parallel_chunksize)
     global _get_sched_size
     _get_sched_size = CFUNCTYPE(c_uint,
                                 c_uint,
@@ -730,6 +730,10 @@ def set_parallel_chunksize(n):
         raise TypeError("The parallel chunksize must be an integer")
     if n < 0:
         raise ValueError("chunksize must be greater than or equal to zero")
+    if n > types.uintp.maxval:
+        raise OverflowError(
+            f"chunksize must be at most {types.uintp.maxval}"
+        )
     return _set_parallel_chunksize(n)
 
 
