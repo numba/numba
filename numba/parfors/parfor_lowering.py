@@ -1703,7 +1703,8 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
     # loadvars for loop_ranges
     def load_range(v):
         if isinstance(v, ir.Var):
-            return lowerer.loadvar(v.name)
+            ty = lowerer.fndesc.typemap[v.name]
+            return context.cast(builder, lowerer.loadvar(v.name), ty, types.intp)
         else:
             return context.get_constant(types.uintp, v)
 
@@ -1734,7 +1735,6 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
     uintp_ptr_ptr_t = llvmlite.ir.PointerType(uintp_ptr_t)
     zero = context.get_constant(types.uintp, 0)
     one = context.get_constant(types.uintp, 1)
-    one_type = one.type
     sizeof_intp = context.get_abi_sizeof(intp_t)
 
     # Prepare sched, first pop it out of expr_args, outer_sig, and gu_signature
@@ -1762,12 +1762,6 @@ def call_parallel_gufunc(lowerer, cres, gu_signature, outer_sig, expr_args, expr
             types.uintp, num_dim), name="dim_stops")
     for i in range(num_dim):
         start, stop, step = loop_ranges[i]
-        if start.type != one_type:
-            start = builder.sext(start, one_type)
-        if stop.type != one_type:
-            stop = builder.sext(stop, one_type)
-        if step.type != one_type:
-            step = builder.sext(step, one_type)
         # substract 1 because do-scheduling takes inclusive ranges
         stop = builder.sub(stop, one)
         builder.store(
