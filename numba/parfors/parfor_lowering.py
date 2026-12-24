@@ -349,7 +349,7 @@ def _lower_parfor_parallel_std(lowerer, parfor):
          func_arg_types,
          exp_name_to_tuple_var) = _create_gufunc_for_parfor_body(
             lowerer, parfor, typemap, typingctx, targetctx, flags, {},
-            bool(alias_map), index_var_typ, parfor.races)
+            bool(alias_map), index_var_typ, parfor.races, alias_map=alias_map)
     finally:
         numba.parfors.parfor.sequential_parfor_lowering = False
 
@@ -983,7 +983,7 @@ def empty_container_allocator_hoist(inst, dep_on_param, call_table, hoisted,
                                    not_hoisted, typemap, stored_arrays)
     return False
 
-def hoist(parfor_params, loop_body, typemap, wrapped_blocks):
+def hoist(parfor_params, loop_body, typemap, wrapped_blocks, alias_map=None):
     dep_on_param = copy.copy(parfor_params)
     hoisted = []
     not_hoisted = []
@@ -995,7 +995,24 @@ def hoist(parfor_params, loop_body, typemap, wrapped_blocks):
     setitems = set()
     itemsset = set()
     find_setitems_body(setitems, itemsset, loop_body, typemap)
-    dep_on_param = list(set(dep_on_param).difference(setitems))
+    # Mutable objects in `itemsset` (e.g., arrays passed to calls or stored into
+    # containers) may be mutated in place inside the loop. Exclude them and any
+    # known aliases from `dep_on_param` so scalar reads from them are not
+    # hoisted above the mutating call.
+    may_mutate = set(setitems) | set(itemsset)
+    if alias_map:
+        worklist = list(itemsset)
+        while worklist:
+            var = worklist.pop()
+            aliases = set(alias_map.get(var, ()))
+            for k, vals in alias_map.items():
+                if var in vals:
+                    aliases.add(k)
+            for alias in aliases:
+                if alias not in may_mutate:
+                    may_mutate.add(alias)
+                    worklist.append(alias)
+    dep_on_param = list(set(dep_on_param).difference(may_mutate))
     if config.DEBUG_ARRAY_OPT >= 1:
         print("hoist - def_once:", def_once, "setitems:", setitems, "itemsset:", itemsset, "dep_on_param:", dep_on_param, "parfor_params:", parfor_params)
     for si in setitems:
@@ -1089,7 +1106,8 @@ def _create_gufunc_for_parfor_body(
         locals,
         has_aliases,
         index_var_typ,
-        races):
+        races,
+        alias_map=None):
     '''
     Takes a parfor and creates a gufunc function for its body.
     There are two parts to this function.
@@ -1520,7 +1538,9 @@ def _create_gufunc_for_parfor_body(
         _print_body(loop_body)
 
     wrapped_blocks = wrap_loop_body(loop_body)
-    hoisted, not_hoisted = hoist(parfor_params, loop_body, typemap, wrapped_blocks)
+    hoisted, not_hoisted = hoist(
+        parfor_params, loop_body, typemap, wrapped_blocks, alias_map=alias_map
+    )
     start_block = gufunc_ir.blocks[min(gufunc_ir.blocks.keys())]
     start_block.body = start_block.body[:-1] + hoisted + [start_block.body[-1]]
     unwrap_loop_body(loop_body)

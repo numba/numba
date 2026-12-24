@@ -4525,6 +4525,39 @@ class TestPrangeSpecific(TestPrangeBase):
         N = config.NUMBA_NUM_THREADS + 1
         self.prange_tester(test_impl, [Dict.empty(key_type=types.int64, value_type=types.float64) for i in range(N)], patch_instance=[1])
 
+    def test_no_hoist_scalar_read_across_mutating_call(self):
+        # issue11073
+        @njit
+        def bump(h):
+            h[0] += 1
+
+        def direct_impl(h, out):
+            for i in prange(out.size):
+                bump(h)
+                out[i] = h[0]
+
+        def slice_impl(h, out):
+            for i in prange(out.size):
+                bump(h[:])
+                out[i] = h[0]
+
+        def ufunc_impl(h, out):
+            for i in prange(out.size):
+                np.add(h, 1, h)
+                out[i] = h[0]
+
+        for impl in (direct_impl, slice_impl, ufunc_impl):
+            h_seq = np.zeros(1, np.int64)
+            out_seq = np.zeros(1, np.int64)
+            njit(parallel=False)(impl)(h_seq, out_seq)
+
+            h_par = np.zeros(1, np.int64)
+            out_par = np.zeros(1, np.int64)
+            njit(parallel=True)(impl)(h_par, out_par)
+
+            self.assertPreciseEqual(h_par, h_seq)
+            self.assertPreciseEqual(out_par, out_seq)
+
     def test_record_array_setitem(self):
         # issue6704
         state_dtype = np.dtype([('var', np.int32)])
