@@ -1833,6 +1833,30 @@ def np_nanmax(a):
 
 @overload(np.nanmean)
 def np_nanmean(a):
+    if isinstance(a, (types.Boolean, types.Integer)):
+        def integral_nanmean(a):
+            return np.float64(a)
+
+        return integral_nanmean
+
+    if isinstance(a, types.NPTimedelta):
+        def temporal_nanmean(a):
+            return a
+
+        return temporal_nanmean
+
+    if isinstance(a, (types.Float, types.Complex)):
+        dtype = as_dtype(a).type
+        zero = dtype(0)
+        one = dtype(1)
+
+        def inexact_nanmean(a):
+            if np.isnan(a):
+                return np.divide(zero, zero)
+            return np.divide(a + zero, one)
+
+        return inexact_nanmean
+
     if not isinstance(a, types.Array):
         return
     isnan = get_isnan(a.dtype)

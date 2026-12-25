@@ -735,6 +735,59 @@ class TestArrayReductions(MemoryLeakMixin, TestCase):
     def test_nanmean_basic(self):
         self.check_reduction_basic(array_nanmean)
 
+    def test_np_nanmean_scalar(self):
+        self.check_scalar_basic(array_nanmean)
+
+        cfunc = jit(nopython=True)(array_nanmean)
+
+        def check(arg):
+            expected = array_nanmean(arg)
+            got = cfunc(arg)
+            if np.iscomplexobj(expected):
+                # assertPreciseEqual accepts any two complex values that
+                # both contain a NaN, so compare each part separately
+                self.assertPreciseEqual(got.real, float(expected.real))
+                self.assertPreciseEqual(got.imag, float(expected.imag))
+            else:
+                self.assertPreciseEqual(got, expected)
+            self.assertEqual(self.get_return_dtype(cfunc, arg),
+                             np.asarray(expected).dtype)
+
+        # integer and boolean scalars are promoted to float64
+        check(np.int8(-3))
+        check(np.int64(2**62 + 1))
+        check(np.uint64(2**64 - 1))
+        check(np.bool_(True))
+
+        # floating scalars keep their precision
+        check(np.float32(1.25))
+        check(np.float32(-0.0))
+        check(np.float32('nan'))
+        check(np.float32('inf'))
+        check(np.float64(-2.5))
+
+        # complex scalars, including NaN / inf in either part
+        check(np.complex64(7 + 3j))
+        check(np.complex128(61 + 74j))
+        check(np.complex64(complex(-0.0, -0.0)))
+        check(np.complex128(complex('nan+1j')))
+        check(np.complex128(complex('1+nanj')))
+        check(np.complex64(complex('nan+nanj')))
+        check(np.complex128(complex(np.inf, 0)))
+        check(np.complex128(complex(0, -np.inf)))
+
+        # Python scalars
+        check(5)
+        check(True)
+        check(3.5)
+        check(-0.0)
+        check(np.nan)
+        check(2 - 1j)
+
+        # timedelta scalars
+        check(np.timedelta64(5, 'D'))
+        check(np.timedelta64('NaT', 's'))
+
     def test_nansum_basic(self):
         self.check_reduction_basic(array_nansum)
 
