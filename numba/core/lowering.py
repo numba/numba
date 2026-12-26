@@ -1001,20 +1001,23 @@ class Lower(BaseLower):
                 )
                 output = native.value
 
+                # cleanup output
+                if callable(native.cleanup):
+                    with cgutils.if_likely(
+                        self.builder, self.builder.not_(native.is_error)
+                    ):
+                        native.cleanup()
+
                 # Release objs
                 self.pyapi.decref(ret_obj)
                 for obj in argobjs:
                     self.pyapi.decref(obj)
 
-                # cleanup output
-                if callable(native.cleanup):
-                    native.cleanup()
-
                 # Release the GIL
                 self.pyapi.gil_release(gil_state)
 
                 # Error during unboxing
-                with self.builder.if_then(native.is_error):
+                with cgutils.if_unlikely(self.builder, native.is_error):
                     self.call_conv.return_exc(self.builder)
 
                 return output

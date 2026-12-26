@@ -1,0 +1,8 @@
+Fix unboxing ``types.List(types.Optional(...))`` and ``objmode`` unboxing errors
+--------------------------------------------------------------------------------
+
+Unboxing Python lists into ``types.List(types.Optional(...))`` now allows
+``None`` elements in any position alongside homogeneous non-``None`` values.
+Unboxing failures in ``objmode`` blocks now propagate the underlying Python
+exception instead of raising ``SystemError``, and unboxing non-``str`` objects
+as ``types.unicode_type`` raises ``TypeError`` instead of crashing.

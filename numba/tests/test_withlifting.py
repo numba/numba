@@ -1096,6 +1096,173 @@ class TestLiftObj(MemoryLeak, TestCase):
         got = foo(a)
         self.assertPreciseEqual(expected, got)
 
+    def test_objmode_optional_list_unbox(self):
+        cases = [
+            (
+                types.List(types.optional(types.unicode_type)),
+                [
+                    [None, "test"],
+                    ["test", None],
+                    [None, "a", None, "b"],
+                    [None, None],
+                    [None],
+                    ["only"],
+                    ["a", "b"],
+                    [],
+                ],
+                [
+                    [None, "test"],
+                    ["test", None],
+                    [None, "a", None, "b"],
+                    [None, None],
+                    [None],
+                    ["only"],
+                    ["a", "b"],
+                    [],
+                ],
+            ),
+            (
+                types.List(types.optional(types.int64)),
+                [[None, 1, None, 2], [1, None]],
+                [[None, 1, None, 2], [1, None]],
+            ),
+            (
+                types.List(types.optional(types.int32)),
+                [[None, 1, 2, None]],
+                [[None, 1, 2, None]],
+            ),
+            (
+                types.List(types.optional(types.float64)),
+                [[None, 1, 2, None]],
+                [[None, 1.0, 2.0, None]],
+            ),
+            (
+                types.List(types.optional(types.UniTuple(types.int64, 2))),
+                [[None, (1, 2), None, (3, 4)]],
+                [[None, (1, 2), None, (3, 4)]],
+            ),
+        ]
+
+        for out_type, inputs, expected_list in cases:
+            holder = [None]
+
+            @numba.jit
+            def fn():
+                with objmode(out=out_type):
+                    out = holder[0]
+                return out
+
+            for src, expected in zip(inputs, expected_list):
+                holder[0] = src
+                got = fn()
+                self.assertEqual(got, expected)
+
+            src = inputs[0]
+            holder[0] = src
+            with self.assertRefCount(src):
+                got = fn()
+                self.assertEqual(got, expected_list[0])
+                del got
+
+        opt_str_list = types.List(types.optional(types.unicode_type))
+
+        @numba.jit
+        def consume_fresh():
+            with objmode(out=opt_str_list):
+                out = [None, "ab", None, "cd"]
+            none_count = 0
+            joined = ""
+            for item in out:
+                if item is None:
+                    none_count += 1
+                else:
+                    joined += item
+            return none_count, joined
+
+        self.assertEqual(consume_fresh(), (2, "abcd"))
+
+    def test_objmode_list_unbox_errors(self):
+        intp = types.intp
+        cases = [
+            (
+                types.List(types.int64),
+                [1, 2.5],
+                TypeError,
+                f"can't unbox heterogeneous list: {intp} != float64",
+            ),
+            (
+                types.List(types.int64),
+                [1, None],
+                TypeError,
+                f"can't unbox heterogeneous list: {intp} != none",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                [None, "a", 123],
+                TypeError,
+                f"can't unbox heterogeneous list: unicode_type != {intp}",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                [None, "a", None, 123],
+                TypeError,
+                f"can't unbox heterogeneous list: unicode_type != {intp}",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                ["a", None, 123],
+                TypeError,
+                f"can't unbox heterogeneous list: unicode_type != {intp}",
+            ),
+            (
+                types.List(types.optional(types.int64)),
+                [None, 1, 2.5],
+                TypeError,
+                f"can't unbox heterogeneous list: {intp} != float64",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                [None, 123],
+                TypeError,
+                "Expected a str object, got 'int'",
+            ),
+            (
+                types.List(types.unicode_type),
+                [123],
+                TypeError,
+                "Expected a str object, got 'int'",
+            ),
+            (
+                types.unicode_type,
+                123,
+                TypeError,
+                "Expected a str object, got 'int'",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                [object(), "a"],
+                ValueError,
+                "Cannot determine Numba type",
+            ),
+            (
+                types.List(types.optional(types.unicode_type)),
+                [None, object()],
+                ValueError,
+                "Cannot determine Numba type",
+            ),
+        ]
+
+        for out_type, bad_value, exc_type, msg in cases:
+            @numba.jit
+            def fn():
+                with objmode(out=out_type):
+                    out = bad_value
+                return out
+
+            with self.assertRaises(exc_type) as raises:
+                fn()
+            self.assertIn(msg, str(raises.exception))
+
 
 def case_inner_pyfunc(x):
     return x / 10

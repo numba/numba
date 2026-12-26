@@ -817,6 +817,23 @@ class TestUnboxing(MemoryLeakMixin, TestCase):
                 "UniTuple({0} x 1) != UniTuple({0} x 2)")
         self.assertEqual(str(raises.exception), msg.format(types.intp))
 
+    def test_unbox_error_resets_prior_list_private_data(self):
+        @jit
+        def sum_two(a, b):
+            total = 0
+            for x in a:
+                total += x
+            for y in b:
+                total += y
+            return total
+
+        a = [1, 2]
+        self.assertEqual(sum_two(a, [3, 4]), 10)
+        with self.assert_type_error("can't unbox heterogeneous list"):
+            sum_two(a, [1, 2.5])
+        a.append(5)
+        self.assertEqual(sum_two(a, [3, 4]), 15)
+
 
 
 class TestListReflection(MemoryLeakMixin, TestCase):
