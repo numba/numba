@@ -3841,7 +3841,7 @@ _RedVarInfo = make_dataclass(
 
 def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=None,
         reduce_varnames=None, param_uses=None, param_nodes=None,
-        var_to_param=None):
+        var_to_param=None, definitions=None):
     """find variables that are updated using their previous values and an array
     item accessed with parfor index, e.g. s = s+A[i]
     """
@@ -3858,6 +3858,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
         param_nodes = defaultdict(list)
     if var_to_param is None:
         var_to_param = {}
+    if definitions is None:
+        definitions = build_parfor_definitions(parfor)
 
     blocks = wrap_parfor_blocks(parfor)
     topo_order = find_topo_order(blocks)
@@ -3888,7 +3890,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
             if isinstance(stmt, Parfor):
                 # recursive parfors can have reductions like test_prange8
                 get_parfor_reductions(func_ir, stmt, parfor_params, calltypes,
-                    reductions, reduce_varnames, None, param_nodes, var_to_param)
+                    reductions, reduce_varnames, None, param_nodes,
+                    var_to_param, definitions)
 
     for param, used_vars in param_uses.items():
         # a parameter is a reduction variable if its value is used to update it
@@ -3897,7 +3900,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
         param_name = param.name
         if param_name in used_vars and param_name not in reduce_varnames:
             param_nodes[param].reverse()
-            _arrayexpr_updates_to_binops(param, param_nodes[param])
+            _arrayexpr_updates_to_binops(param, param_nodes[param],
+                                         parfor_params, definitions, calltypes)
             reduce_nodes = get_reduce_nodes(param, param_nodes[param], func_ir)
             # Certain kinds of ill-formed Python (like potentially undefined
             # variables) in combination with SSA can make things look like
@@ -3923,56 +3927,105 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
     return reduce_varnames, reductions
 
 
-def _arrayexpr_updates_to_binops(param, nodes):
+def _arrayexpr_updates_to_binops(param, nodes, parfor_params, definitions,
+                                 calltypes):
     """
     Rewrite array updates of *param* such as ``s = s + 2 * x[i]`` in *nodes* to
     ``s = s + $operand``, the form scalar updates have. *nodes* are copies, the
     parfor body still evaluates the array expression.
-    """
-    def is_arrayexpr(value):
-        return isinstance(value, ir.Expr) and value.op == 'arrayexpr'
 
-    if not any(is_arrayexpr(node.value) for node in nodes):
+    Raise if *param* is updated like this but can also get a value that is not
+    the result of a compatible update. *definitions* has all the values
+    assigned to each name in the parfor.
+    """
+    def used_names(value):
+        if isinstance(value, ir.Var):
+            return [value.name]
+        if isinstance(value, ir.Expr):
+            return [var.name for var in value.list_vars()]
+        return []
+
+    def creates_array(value):
+        if not isinstance(value, ir.Expr):
+            return False
+        if value.op == 'binop' and value in calltypes:
+            return isinstance(calltypes[value].return_type,
+                              types.npytypes.Array)
+        return value.op == 'arrayexpr'
+
+    # Names computed from param
+    derived = set()
+    new = {param.name}
+    while new:
+        derived |= new
+        new = {name for name, values in definitions.items()
+               if name not in derived
+               and any(not derived.isdisjoint(used_names(value))
+                       for value in values)}
+
+    if not any(creates_array(node.value) for node in nodes
+               if node.target.name in derived):
         return
 
-    derived = {param.name}
-    ops = set()
-    for node in nodes:
-        value = node.value
-        if isinstance(value, ir.Var):
-            used = [value.name]
-        elif isinstance(value, ir.Expr):
-            used = [var.name for var in value.list_vars()]
-        else:
-            continue
-        n_uses = sum(name in derived for name in used)
-        if n_uses == 0:
-            continue
-        derived.add(node.target.name)
-
-        if is_arrayexpr(value):
+    def split_update(value):
+        """Return the operator and accumulator of ``s op <operand>``"""
+        if not isinstance(value, ir.Expr):
+            return None
+        if value.op == 'arrayexpr':
             fn, args = value.expr
-            accumulators = [arg for arg in args if isinstance(arg, ir.Var)
-                            and arg.name in derived]
-            supported = (
-                n_uses == 1 and accumulators
-                and (fn in (operator.add, operator.mul)
-                     or (fn in (operator.sub, operator.truediv)
-                         and accumulators[0] is args[0])))
-            if not supported:
-                raise ValueError("Use of reduction variable " +
-                                 param.unversioned_name +
-                                 " in an unsupported reduction function.")
-            operand = ir.Var(node.target.scope, "$operand", node.loc)
-            node.value = ir.Expr.binop(fn, accumulators[0], operand, node.loc)
-            ops.add(fn)
-        elif isinstance(value, ir.Expr) and value.op == 'inplace_binop':
-            ops.add(value.immutable_fn)
+        elif value.op in ('binop', 'inplace_binop'):
+            fn, args = value.fn, (value.lhs, value.rhs)
+        else:
+            return None
+        if fn in (operator.sub, operator.truediv, operator.iadd,
+                  operator.isub, operator.imul, operator.itruediv):
+            args = args[:1]
+        elif fn not in (operator.add, operator.mul):
+            return None
+        if sum(name in derived for name in used_names(value)) != 1:
+            return None
+        for arg in args:
+            if isinstance(arg, ir.Var) and arg.name in derived:
+                return fn, arg
+        return None
+
+    # Follow every value that can reach param
+    same_reduction = {operator.sub: operator.add,
+                      operator.truediv: operator.mul}
+    ops = set()
+    checked = set()
+    pending = {param.name}
+    while pending:
+        name = pending.pop()
+        checked.add(name)
+        updates = [value if isinstance(value, ir.Var) else split_update(value)
+                   for value in definitions.get(name, [None])]
+        other_param = name in parfor_params and name != param.name
+        if other_param or None in updates:
+            raise ValueError("Use of reduction variable " +
+                             param.unversioned_name +
+                             " in an unsupported reduction function.")
+        for update in updates:
+            if isinstance(update, ir.Var):
+                source = update
+            else:
+                fn, source = update
+                ops.add(same_reduction.get(fn, fn))
+            if source.name not in checked:
+                pending.add(source.name)
 
     if len(ops) > 1:
         msg = ("Reduction variable %s has multiple conflicting "
                "reduction operators." % param.unversioned_name)
         raise errors.UnsupportedRewriteError(msg, param.loc)
+
+    for node in nodes:
+        update = split_update(node.value)
+        if (update is not None and node.target.name in checked
+                and node.value.op != 'inplace_binop'):
+            fn, accumulator = update
+            operand = ir.Var(node.target.scope, "$operand", node.loc)
+            node.value = ir.Expr.binop(fn, accumulator, operand, node.loc)
 
 
 def check_conflicting_reduction_operators(param, nodes):

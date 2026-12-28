@@ -2496,9 +2496,37 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                     s = s + x[i] * j
             return s
 
+        def inner_while(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                j = 0
+                while j < 3:
+                    s = s + x[i] * j
+                    j += 1
+            return s
+
+        def add_or_sub(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = s - x[i]
+            return s
+
+        def mul_or_div(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s * x[i]
+                else:
+                    s = s / x[i]
+            return s
+
         x = np.arange(1., 41.).reshape(10, 4) / 8
         for impl in (add, add_reversed, sub, mul, div, scalar_operand, two_d,
-                     branches, inner_loop):
+                     branches, inner_loop, inner_while, add_or_sub,
+                     mul_or_div):
             with self.subTest(impl.__name__):
                 self.check(impl, x)
 
@@ -2590,9 +2618,115 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                     s = s * x[i]
             return s
 
+        def rebind_or_inplace(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s += x[i]
+            return s
+
+        def inplace_or_rebind(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s *= x[i]
+                else:
+                    s = s * x[i]
+            return s
+
         msg = "Reduction variable s has multiple conflicting reduction"
-        with self.assertRaisesRegex(errors.UnsupportedRewriteError, msg):
-            self.compile_parallel(conflicting, (types.float64[:, ::1],))
+        for impl in (conflicting, rebind_or_inplace, inplace_or_rebind):
+            for options in ({}, {'no_rewrites': True}):
+                with self.subTest(impl.__name__, **options):
+                    cfunc = njit(parallel=True, **options)(impl)
+                    with self.assertRaisesRegex(errors.UnsupportedRewriteError,
+                                                msg):
+                        cfunc(np.ones((3, 4)))
+
+    def test_array_reduction_rebind_other_assignment(self):
+        # Every assignment to the accumulator must be a supported update.
+        def view_of_accumulator(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = s[::-1] + x[i]
+            return s
+
+        def overwrite(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = x[i]
+            return s
+
+        def overwrite_with_outer_array(x):
+            s = np.zeros(x.shape[1])
+            other = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = other
+            return s
+
+        def overwrite_in_while(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                j = 0
+                while j < 3:
+                    if j == i:
+                        s = x[i]
+                    else:
+                        s = s + x[i]
+                    j += 1
+            return s
+
+        def swap(x):
+            s = np.zeros(x.shape[1])
+            t = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s, t = t + x[i], s + x[i]
+            return s, t
+
+        msg = "Use of reduction variable [st] in an unsupported reduction"
+        for impl in (view_of_accumulator, overwrite,
+                     overwrite_with_outer_array, overwrite_in_while, swap):
+            for options in ({}, {'no_rewrites': True}):
+                with self.subTest(impl.__name__, **options):
+                    cfunc = njit(parallel=True, **options)(impl)
+                    with self.assertRaisesRegex(ValueError, msg):
+                        cfunc(np.ones((3, 4)))
+
+    def test_array_reduction_rebind_no_rewrites(self):
+        def add(x):
+            seed = np.ones(x.shape[1])
+            s = seed
+            for i in prange(len(x)):
+                s = s + x[i] * 2
+            return s, seed
+
+        def add_reversed(x):
+            seed = np.ones(x.shape[1])
+            s = seed
+            for i in prange(len(x)):
+                if i % 2:
+                    s = x[i] + s
+            return s, seed
+
+        x = np.arange(40.).reshape(10, 4)
+        for impl in (add, add_reversed):
+            with self.subTest(impl.__name__):
+                cfunc = njit(parallel=True, no_rewrites=True)(impl)
+                np.testing.assert_allclose(cfunc(x), impl(x))
 
 
 @skip_parfors_unsupported
