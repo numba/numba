@@ -2078,7 +2078,11 @@ class ConvertNumpyPass:
         self.pass_states = pass_states
         self.rewritten = []
 
-    def run(self, blocks):
+    def run(self, blocks, prange_updates=frozenset()):
+        """
+        Array expressions assigned to a name in *prange_updates* are left as
+        they are, see ConvertLoopPass.find_array_updates().
+        """
         pass_states = self.pass_states
         topo_order = find_topo_order(blocks)
         # variables available in the program so far (used for finding map
@@ -2093,7 +2097,8 @@ class ConvertNumpyPass:
                     expr = instr.value
                     lhs = instr.target
                     lhs_typ = self.pass_states.typemap[lhs.name]
-                    if self._is_C_or_F_order(lhs_typ):
+                    if (self._is_C_or_F_order(lhs_typ)
+                            and lhs.name not in prange_updates):
                         if guard(self._is_supported_npycall, expr):
                             new_instr = self._numpy_to_parfor(equiv_set, lhs, expr)
                             if new_instr is not None:
@@ -2762,6 +2767,59 @@ class ConvertLoopPass:
                         print("parfor from loop")
                         parfor.dump()
 
+    def find_array_updates(self, blocks):
+        """
+        Return the names assigned from an array expression that updates an array
+        carried between the iterations of a prange, e.g. ``s = s + x[i]``.
+        Converting such an expression to a parfor would hide the reduction.
+        """
+        call_table, _ = get_call_table(blocks)
+        cfg = compute_cfg_from_blocks(blocks)
+        usedefs = compute_use_defs(blocks)
+        live_map = compute_live_map(cfg, blocks, usedefs.usemap, usedefs.defmap)
+        typemap = self.pass_states.typemap
+
+        def derived_from(name, assigned_from):
+            derived = set()
+            pending = [name]
+            while pending:
+                new = assigned_from[pending.pop()] - derived
+                derived |= new
+                pending.extend(new)
+            return derived
+
+        updates = set()
+        for loop in cfg.loops().values():
+            if len(loop.entries) != 1 or len(loop.exits) != 1:
+                continue
+            entry, = loop.entries
+            if not any(self._is_parallel_loop(call.func.name, call_table)
+                       for call in blocks[entry].find_exprs(op='call')):
+                continue
+
+            assigned_from = defaultdict(set)
+            arrayexpr_targets = set()
+            for label in loop.body:
+                for inst in blocks[label].find_insts(ir.Assign):
+                    target, value = inst.target.name, inst.value
+                    if isinstance(value, ir.Var):
+                        assigned_from[value.name].add(target)
+                    elif isinstance(value, ir.Expr):
+                        for var in value.list_vars():
+                            assigned_from[var.name].add(target)
+                        if value.op == 'arrayexpr':
+                            arrayexpr_targets.add(target)
+            if not arrayexpr_targets:
+                continue
+
+            for name in live_map[loop.header]:
+                if isinstance(typemap[name], types.npytypes.Array):
+                    updates.update(
+                        target for target in
+                        arrayexpr_targets & derived_from(name, assigned_from)
+                        if name in derived_from(target, assigned_from))
+        return updates
+
     def _is_parallel_loop(self, func_var, call_table):
         # prange can be either getattr (numba.prange) or global (prange)
         if func_var not in call_table:
@@ -3001,7 +3059,11 @@ class ParforPass(ParforPassStates):
         if self.options.setitem:
             ConvertSetItemPass(self).run(self.func_ir.blocks)
         if self.options.numpy:
-            ConvertNumpyPass(self).run(self.func_ir.blocks)
+            prange_updates = frozenset()
+            if self.options.prange:
+                prange_updates = ConvertLoopPass(self).find_array_updates(
+                    self.func_ir.blocks)
+            ConvertNumpyPass(self).run(self.func_ir.blocks, prange_updates)
         if self.options.reduction:
             ConvertReducePass(self).run(self.func_ir.blocks)
         if self.options.prange:
@@ -3835,6 +3897,7 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
         param_name = param.name
         if param_name in used_vars and param_name not in reduce_varnames:
             param_nodes[param].reverse()
+            _arrayexpr_updates_to_binops(param, param_nodes[param])
             reduce_nodes = get_reduce_nodes(param, param_nodes[param], func_ir)
             # Certain kinds of ill-formed Python (like potentially undefined
             # variables) in combination with SSA can make things look like
@@ -3858,6 +3921,59 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
                 )
 
     return reduce_varnames, reductions
+
+
+def _arrayexpr_updates_to_binops(param, nodes):
+    """
+    Rewrite array updates of *param* such as ``s = s + 2 * x[i]`` in *nodes* to
+    ``s = s + $operand``, the form scalar updates have. *nodes* are copies, the
+    parfor body still evaluates the array expression.
+    """
+    def is_arrayexpr(value):
+        return isinstance(value, ir.Expr) and value.op == 'arrayexpr'
+
+    if not any(is_arrayexpr(node.value) for node in nodes):
+        return
+
+    derived = {param.name}
+    ops = set()
+    for node in nodes:
+        value = node.value
+        if isinstance(value, ir.Var):
+            used = [value.name]
+        elif isinstance(value, ir.Expr):
+            used = [var.name for var in value.list_vars()]
+        else:
+            continue
+        n_uses = sum(name in derived for name in used)
+        if n_uses == 0:
+            continue
+        derived.add(node.target.name)
+
+        if is_arrayexpr(value):
+            fn, args = value.expr
+            accumulators = [arg for arg in args if isinstance(arg, ir.Var)
+                            and arg.name in derived]
+            supported = (
+                n_uses == 1 and accumulators
+                and (fn in (operator.add, operator.mul)
+                     or (fn in (operator.sub, operator.truediv)
+                         and accumulators[0] is args[0])))
+            if not supported:
+                raise ValueError("Use of reduction variable " +
+                                 param.unversioned_name +
+                                 " in an unsupported reduction function.")
+            operand = ir.Var(node.target.scope, "$operand", node.loc)
+            node.value = ir.Expr.binop(fn, accumulators[0], operand, node.loc)
+            ops.add(fn)
+        elif isinstance(value, ir.Expr) and value.op == 'inplace_binop':
+            ops.add(value.immutable_fn)
+
+    if len(ops) > 1:
+        msg = ("Reduction variable %s has multiple conflicting "
+               "reduction operators." % param.unversioned_name)
+        raise errors.UnsupportedRewriteError(msg, param.loc)
+
 
 def check_conflicting_reduction_operators(param, nodes):
     """In prange, a user could theoretically specify conflicting

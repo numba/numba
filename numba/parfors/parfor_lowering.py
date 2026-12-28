@@ -469,7 +469,9 @@ class ParforsUnexpectedReduceNodeError(InternalError):
 def _lower_trivial_inplace_binops(parfor, lowerer, thread_count_var, reduce_info):
     """Lower trivial inplace-binop reduction.
     """
+    intermediates = set()
     for inst in reduce_info.redvar_info.reduce_nodes:
+        intermediates.add(inst.target.name)
         # Var assigns to Var?
         if _lower_var_to_var_assign(lowerer, inst):
             pass
@@ -495,6 +497,9 @@ def _lower_trivial_inplace_binops(parfor, lowerer, thread_count_var, reduce_info
         if _fix_redvar_name_ssa_mismatch(parfor, lowerer, inst,
                                    reduce_info.redvar_name):
             break
+    # Only the reduction variable is visible outside of the parfor.
+    for name in intermediates - {reduce_info.redvar_name}:
+        lowerer.delvar(name)
     if config.DEBUG_ARRAY_OPT_RUNTIME:
         varname = reduce_info.redvar_name
         lowerer.print_variable(
@@ -548,6 +553,7 @@ def _lower_var_to_var_assign(lowerer, inst):
     """
     if isinstance(inst, ir.Assign) and isinstance(inst.value, ir.Var):
         loaded = lowerer.loadvar(inst.value.name)
+        lowerer.incref(lowerer.typeof(inst.value.name), loaded)
         lowerer.storevar(loaded, name=inst.target.name)
         return True
     return False
@@ -615,13 +621,27 @@ def _emit_binop_reduce_call(binop, lowerer, thread_count_var, reduce_info):
         )
         lowerer.lower_inst(res_print)
 
+    redvar_typ = reduce_info.redvar_typ
+    init_val = reduce_info.init_val
+    # The kernels accumulate in place but ``s = s + x`` must not modify the
+    # array that ``s`` referred to before the loop.
+    copy_init = (isinstance(redvar_typ, types.npytypes.Array)
+                 and binop in (operator.add, operator.sub,
+                               operator.mul, operator.truediv))
+    if copy_init:
+        def array_copy(arr):
+            return arr.copy()
+
+        init_val = ctx.compile_internal(
+            builder, array_copy, signature(redvar_typ, redvar_typ), (init_val,))
+
     arg_thread_count = lowerer.loadvar(thread_count_var.name)
-    args = (arg_thread_count, arg_arr, reduce_info.init_val)
-    sig = signature(
-        reduce_info.redvar_typ, types.uintp, redarr_typ, reduce_info.redvar_typ,
-    )
+    args = (arg_thread_count, arg_arr, init_val)
+    sig = signature(redvar_typ, types.uintp, redarr_typ, redvar_typ)
 
     redvar_result = ctx.compile_internal(builder, kernel, sig, args)
+    if copy_init:
+        lowerer.decref(redvar_typ, init_val)
     return redvar_result
 
 
@@ -670,6 +690,7 @@ def _fix_redvar_name_ssa_mismatch(parfor, lowerer, inst, redvar_name):
             # assignment to put target var into redvar.
             if redvar_name != inst.target.name:
                 val = lowerer.loadvar(inst.target.name)
+                lowerer.incref(lowerer.typeof(inst.target.name), val)
                 lowerer.storevar(val, name=redvar_name)
                 return True
 

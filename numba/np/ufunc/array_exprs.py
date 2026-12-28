@@ -403,6 +403,8 @@ def _lower_array_expr(lowerer, expr):
     # Follow the Numpy error model.  Note this also allows e.g. vectorizing
     # division (issue #1223).
     flags.error_model = 'numpy'
+    # The kernel is a scalar function.
+    flags.auto_parallel = False
     cres = context.compile_subroutine(builder, impl, inner_sig, flags=flags,
                                       caching=False)
 

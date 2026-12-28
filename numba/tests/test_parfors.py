@@ -2436,6 +2436,164 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
         arr = np.arange(10).astype(np.float64)
         self.check(test_impl, arr)
 
+    def test_array_reduction_rebind(self):
+        # issue #11062
+        def add(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = s + x[i]
+            return s
+
+        def add_reversed(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = 2 * x[i] + s
+            return s
+
+        def sub(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = s - x[i] * x[i]
+            return s
+
+        def mul(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                s = s * x[i]
+            return s
+
+        def div(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                s = s / x[i]
+            return s
+
+        def scalar_operand(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = s + i
+            return s
+
+        def two_d(x):
+            s = np.zeros((3, x.shape[1]))
+            for i in prange(len(x)):
+                s = s + x[i]
+            return s
+
+        def branches(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                if i % 3 == 0:
+                    s = s + x[i]
+                elif i % 3 == 1:
+                    s = s + 2 * x[i]
+            return s
+
+        def inner_loop(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                for j in range(3):
+                    s = s + x[i] * j
+            return s
+
+        x = np.arange(1., 41.).reshape(10, 4) / 8
+        for impl in (add, add_reversed, sub, mul, div, scalar_operand, two_d,
+                     branches, inner_loop):
+            with self.subTest(impl.__name__):
+                self.check(impl, x)
+
+    def test_array_reduction_rebind_keeps_initial_array(self):
+        # issue #11062
+        def test_impl(x):
+            seed = np.ones(x.shape[1])
+            s = seed
+            for i in prange(len(x)):
+                s = s + x[i]
+            return s, seed
+
+        self.check(test_impl, np.arange(40.).reshape(10, 4))
+
+    def test_array_reduction_rebind_no_performance_warning(self):
+        # issue #11062
+        def test_impl(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = s + x[i]
+            return s
+
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', errors.NumbaPerformanceWarning)
+            self.compile_parallel(test_impl, (types.float64[:, ::1],))
+
+    def test_array_reduction_in_outer_loop(self):
+        # issue #8457
+        def inplace(x):
+            s = np.zeros(x.shape[1])
+            for _ in range(7):
+                for i in prange(len(x)):
+                    s += x[i]
+            return s
+
+        def rebind(x):
+            s = np.zeros(x.shape[1])
+            for _ in range(7):
+                for i in prange(len(x)):
+                    s = s + x[i]
+            return s
+
+        x = np.ones((4, 1000))
+        for impl in (inplace, rebind):
+            with self.subTest(impl.__name__):
+                self.check(impl, x)
+
+    def test_array_reduction_rebind_unsupported(self):
+        # issue #11062
+        def maximum(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = np.maximum(s, x[i])
+            return s
+
+        def reversed_sub(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s = x[i] - s
+            return s
+
+        def used_twice(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                s = s + x[i] * s
+            return s
+
+        def unsupported_branch(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = np.maximum(s, x[i])
+            return s
+
+        msg = "Use of reduction variable s in an unsupported reduction function"
+        for impl in (maximum, reversed_sub, used_twice, unsupported_branch):
+            with self.subTest(impl.__name__):
+                with self.assertRaisesRegex(ValueError, msg):
+                    self.compile_parallel(impl, (types.float64[:, ::1],))
+
+        def conflicting(x):
+            s = np.ones(x.shape[1])
+            for i in prange(len(x)):
+                if i % 2:
+                    s = s + x[i]
+                else:
+                    s = s * x[i]
+            return s
+
+        msg = "Reduction variable s has multiple conflicting reduction"
+        with self.assertRaisesRegex(errors.UnsupportedRewriteError, msg):
+            self.compile_parallel(conflicting, (types.float64[:, ::1],))
+
 
 @skip_parfors_unsupported
 class TestParforsSlice(TestParforsBase):
@@ -2808,6 +2966,18 @@ class TestParforsOptions(TestParforsBase):
         self.assertEqual(countParfors(test_impl, args, fusion=False,
                          comprehension=False, setitem=False, prange=False,
                          reduction=False, numpy=False), 0)
+
+    def test_arrayexpr_in_prange_without_numpy_option(self):
+        def test_impl(x):
+            out = np.zeros(len(x))
+            for i in prange(len(x)):
+                y = x[i] + 1
+                out[i] = y[0]
+            return out
+
+        x = np.arange(12.).reshape(3, 4)
+        cfunc = njit(parallel={'numpy': False})(test_impl)
+        np.testing.assert_array_equal(cfunc(x), test_impl(x))
 
 
 @skip_parfors_unsupported
