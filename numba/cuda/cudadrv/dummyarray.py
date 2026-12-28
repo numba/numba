@@ -220,8 +220,18 @@ class Array(object):
         else:
             item = list(item)
 
-        nitem = len(item)
         ndim = len(self.dims)
+
+        # Expand an Ellipsis into as many empty slices as are needed
+        ellipses = [i for i, it in enumerate(item) if it is Ellipsis]
+        if len(ellipses) > 1:
+            raise IndexError("an index can only have a single ellipsis ('...')")
+        elif ellipses:
+            pos = ellipses[0]
+            fill = max(ndim - len(item) + 1, 0)
+            item[pos:pos + 1] = [slice(None, None)] * fill
+
+        nitem = len(item)
         if nitem > ndim:
             raise IndexError("%d extra indices given" % (nitem - ndim,))
 

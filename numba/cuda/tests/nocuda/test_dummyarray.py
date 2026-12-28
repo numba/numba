@@ -118,6 +118,43 @@ class TestSlicing(unittest.TestCase):
             self.assertEqual(got.shape, expect.shape)
             self.assertEqual(got.strides, expect.strides)
 
+    #### Ellipsis
+
+    def test_ellipsis(self):
+        nparr = np.empty((4, 5, 6))
+        arr = Array.from_desc(0, nparr.shape, nparr.strides,
+                              nparr.dtype.itemsize)
+        s = slice(1, 3)
+        items = [
+            Ellipsis,
+            (Ellipsis,),
+            (Ellipsis, 1),
+            (1, Ellipsis),
+            (Ellipsis, s),
+            (s, Ellipsis),
+            (1, Ellipsis, s),
+            (s, Ellipsis, 1),
+            (Ellipsis, 1, 2),
+            (s, s, Ellipsis, s),
+        ]
+        for item in items:
+            expect = nparr[item]
+            got = arr[item]
+            self.assertSameContig(got, expect)
+            self.assertEqual(got.shape, expect.shape)
+            self.assertEqual(got.strides, expect.strides)
+
+    def test_ellipsis_invalid(self):
+        nparr = np.empty((4, 5))
+        arr = Array.from_desc(0, nparr.shape, nparr.strides,
+                              nparr.dtype.itemsize)
+        with self.assertRaises(IndexError) as raises:
+            arr[..., ...]
+        self.assertIn('single ellipsis', str(raises.exception))
+        with self.assertRaises(IndexError) as raises:
+            arr[1, 2, 3, ...]
+        self.assertIn('1 extra indices given', str(raises.exception))
+
     #### Strided
 
     def test_strided_1d(self):

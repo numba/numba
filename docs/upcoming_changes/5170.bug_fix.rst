@@ -1,0 +1,5 @@
+Fixed indexing a CUDA ``DeviceNDArray`` with ``Ellipsis``
+---------------------------------------------------------
+
+Indexing and assignment using ``...``, such as ``a[...] = 1``, now works on
+``DeviceNDArray`` instead of raising a ``TypeError``.
