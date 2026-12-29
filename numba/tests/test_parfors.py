@@ -2839,14 +2839,14 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
             't = x[i] + 1; t[0] = 0; s = s + t',
             'for j in range(s.shape[0]): t = s[j]',
         ]
-        x = np.arange(12).reshape(6, 2)
+        x = np.arange(12.).reshape(6, 2)
         for statement in statements:
             impl = self.make_rebind_or(statement)
             for options in ({}, {'no_rewrites': True}):
                 cfunc = njit(parallel=True, **options)(impl)
                 for mask in (np.zeros(6, np.bool_), np.arange(6) % 2 == 0):
                     with self.subTest(statement, mask=mask, **options):
-                        seed, expected_seed = np.array([[10, 20]] * 2)
+                        seed, expected_seed = np.array([[10., 20.]] * 2)
                         got = cfunc(seed, x, mask)
                         expected = impl(expected_seed, x, mask)
                         np.testing.assert_array_equal(got, expected)
