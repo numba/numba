@@ -22,6 +22,7 @@ from collections import defaultdict, namedtuple
 import copy
 from itertools import cycle, chain
 import subprocess as subp
+from textwrap import dedent
 
 import numba.parfors.parfor
 from numba import (njit, prange, parallel_chunksize,
@@ -2701,7 +2702,9 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
             return s
 
         msg = "Reduction variable s has multiple conflicting reduction"
-        for impl in (conflicting, rebind_or_inplace, inplace_or_rebind):
+        msg_write = "Reduction variable s .* may be modified in place here"
+        for impl, msg in ((conflicting, msg), (rebind_or_inplace, msg_write),
+                          (inplace_or_rebind, msg_write)):
             for options in ({}, {'no_rewrites': True}):
                 with self.subTest(impl.__name__, **options):
                     cfunc = njit(parallel=True, **options)(impl)
@@ -2769,6 +2772,132 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                     cfunc = njit(parallel=True, **options)(impl)
                     with self.assertRaisesRegex(ValueError, msg):
                         cfunc(np.ones((3, 4)))
+
+    def make_rebind_or(self, statement):
+        """Get a function that runs either ``s = s + x[i]`` or *statement*,
+        depending on the mask.
+        """
+        @njit
+        def add_to(a, b):
+            a += b
+
+        ns = {'np': np, 'prange': prange, 'add_to': add_to}
+        exec(dedent(f"""
+            def impl(seed, x, mask):
+                s = seed
+                for i in prange(len(x)):
+                    if mask[i]:
+                        s = s + x[i]
+                    else:
+                        {statement}
+                return s
+            """), ns)
+        return ns['impl']
+
+    def test_array_reduction_rebind_and_write(self):
+        # The array s refers to must not be modified in the loop
+        statements = [
+            's += x[i]',
+            'seed += x[i]',
+            'seed[0] = 5',
+            't = s; t += x[i]',
+            't = s[::-1]; t += x[i]',
+            't = s.real; t += x[i]',
+            't = s.reshape(2, 1); t += 1',
+            't = (s, x); t[0][0] = 5',
+            's[:] += x[i]',
+            's[:] = x[i]',
+            's[0] = 5',
+            's[i % 2] += 1',
+            's.fill(5)',
+            'np.add(s, x[i], s)',
+            'add_to(s, x[i])',
+            't = s + x[i]; s = t; t[0] = 5',
+            'for j in range(2): s[j] += x[i, j]',
+            'for j in prange(2): s[j] += x[i, j]',
+        ]
+        x = np.arange(12).reshape(6, 2)
+        msg = "Reduction variable s .* may be modified in place here"
+        for statement in statements:
+            impl = self.make_rebind_or(statement)
+            for options in ({}, {'no_rewrites': True}):
+                with self.subTest(statement, **options):
+                    cfunc = njit(parallel=True, **options)(impl)
+                    with self.assertRaisesRegex(errors.UnsupportedRewriteError,
+                                                msg):
+                        cfunc(np.array([10, 20]), x, np.zeros(6, np.bool_))
+
+    def test_array_reduction_rebind_and_read(self):
+        statements = [
+            't = s.copy(); t += x[i]',
+            't = np.copy(s); t[0] = 5',
+            't = np.zeros_like(s); t[0] = 5',
+            't = np.zeros(s.shape); t[0] = len(s)',
+            't = s.sum(); t += 1',
+            't = s[0]; t += 1',
+            't = np.sqrt(s); t[0] = 5',
+            't = x[i] + 1; t[0] = 0; s = s + t',
+            'for j in range(s.shape[0]): t = s[j]',
+        ]
+        x = np.arange(12).reshape(6, 2)
+        for statement in statements:
+            impl = self.make_rebind_or(statement)
+            for options in ({}, {'no_rewrites': True}):
+                cfunc = njit(parallel=True, **options)(impl)
+                for mask in (np.zeros(6, np.bool_), np.arange(6) % 2 == 0):
+                    with self.subTest(statement, mask=mask, **options):
+                        seed, expected_seed = np.array([[10, 20]] * 2)
+                        got = cfunc(seed, x, mask)
+                        expected = impl(expected_seed, x, mask)
+                        np.testing.assert_array_equal(got, expected)
+                        np.testing.assert_array_equal(seed, expected_seed)
+                        self.assertEqual(np.shares_memory(got, seed),
+                                         np.shares_memory(expected,
+                                                          expected_seed))
+
+    def test_array_reduction_uses_own_shape(self):
+        def attributes(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s += x[i] * s.shape[0] + s.size
+            return s
+
+        def like(x):
+            s = np.zeros(x.shape[1])
+            for i in prange(len(x)):
+                s += x[i] * np.ones_like(s) + np.full_like(s, 2.)
+            return s
+
+        x = np.arange(40.).reshape(10, 4)
+        for impl in (attributes, like):
+            with self.subTest(impl.__name__):
+                self.check(impl, x)
+
+    def test_array_reduction_rebind_write_outside_prange(self):
+        # Only writes in the prange that carries the array matter
+        def local_accumulator(x):
+            out = np.zeros(len(x))
+            for i in prange(len(x)):
+                t = x[i] * 1.
+                for j in range(3):
+                    t = t + x[i]
+                    t[0] += j
+                out[i] = t.sum()
+            return out
+
+        def between_loops(x):
+            s = np.zeros(x.shape[1])
+            for _ in range(3):
+                s[0] += 1
+                for i in prange(len(x)):
+                    s = s + x[i]
+                s[1] *= 2
+            return s
+
+        x = np.arange(12).reshape(6, 2)
+        for impl in (local_accumulator, between_loops):
+            with self.subTest(impl.__name__):
+                self.check(impl, x)
 
     def test_array_reduction_rebind_no_rewrites(self):
         def add(x):

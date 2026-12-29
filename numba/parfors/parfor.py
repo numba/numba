@@ -2772,6 +2772,9 @@ class ConvertLoopPass:
         Return the names assigned from an array expression that updates an array
         carried between the iterations of a prange, e.g. ``s = s + x[i]``.
         Converting such an expression to a parfor would hide the reduction.
+
+        Raise if the loop may also modify such an array in place. This has to
+        run before the other conversions, which rewrite the writes.
         """
         call_table, _ = get_call_table(blocks)
         cfg = compute_cfg_from_blocks(blocks)
@@ -2798,27 +2801,138 @@ class ConvertLoopPass:
                 continue
 
             assigned_from = defaultdict(set)
-            arrayexpr_targets = set()
+            array_targets = set()
             for label in loop.body:
                 for inst in blocks[label].find_insts(ir.Assign):
                     target, value = inst.target.name, inst.value
                     if isinstance(value, ir.Var):
                         assigned_from[value.name].add(target)
                     elif isinstance(value, ir.Expr):
-                        for var in value.list_vars():
+                        for var in self._get_vars_read(value):
                             assigned_from[var.name].add(target)
-                        if value.op == 'arrayexpr':
-                            arrayexpr_targets.add(target)
-            if not arrayexpr_targets:
+                        if (value.op in ('arrayexpr', 'binop') and isinstance(
+                                typemap[target], types.npytypes.Array)):
+                            array_targets.add(target)
+            if not array_targets:
                 continue
 
             for name in live_map[loop.header]:
-                if isinstance(typemap[name], types.npytypes.Array):
-                    updates.update(
-                        target for target in
-                        arrayexpr_targets & derived_from(name, assigned_from)
-                        if name in derived_from(target, assigned_from))
+                if not isinstance(typemap[name], types.npytypes.Array):
+                    continue
+                found = {target for target in
+                         array_targets & derived_from(name, assigned_from)
+                         if name in derived_from(target, assigned_from)}
+                if found:
+                    updates |= found
+                    self._check_no_writes(name, blocks, loop.body)
         return updates
+
+    def _get_vars_read(self, value):
+        """Variables used by *value*, without arrays of which only the shape or
+        type matters.
+        """
+        if value.op == 'getattr' and value.attr in (
+                'shape', 'size', 'ndim', 'dtype', 'strides', 'itemsize',
+                'nbytes'):
+            return []
+        callname = guard(find_callname, self.pass_states.func_ir, value,
+                         self.pass_states.typemap)
+        if value.op == 'call' and value.args and callname in (
+                ('len', 'builtins'), ('empty_like', 'numpy'),
+                ('zeros_like', 'numpy'), ('ones_like', 'numpy'),
+                ('full_like', 'numpy')):
+            return [var for var in value.list_vars()
+                    if var.name != value.args[0].name]
+        return value.list_vars()
+
+    def _check_no_writes(self, name, blocks, loop_body):
+        """
+        Raise if the blocks in *loop_body* may modify the array *name* in
+        place, directly or through another name for the same memory.
+        """
+        typemap = self.pass_states.typemap
+        func_ir = self.pass_states.func_ir
+
+        def refers_to_memory(var):
+            def check(typ):
+                if isinstance(typ, types.BaseTuple):
+                    return any(check(t) for t in typ.types)
+                return not isinstance(typ, (types.Number, types.Boolean,
+                                            types.SliceType, types.DType))
+            return check(typemap[var.name])
+
+        def shared_with(value):
+            """Operands that the result can share memory with"""
+            if isinstance(value, ir.Var):
+                return [value]
+            if (not isinstance(value, ir.Expr)
+                    or value.op in ('arrayexpr', 'binop', 'unary', 'call')):
+                return []
+            if value.op == 'inplace_binop':
+                return [value.lhs]
+            if value.op in ('getitem', 'static_getitem'):
+                return [value.value]
+            return value.list_vars()
+
+        def call_may_write(call):
+            fname, module = guard(find_callname, func_ir, call,
+                                  typemap) or (None, None)
+            if isinstance(module, ir.Var):
+                return not (isinstance(typemap[module.name],
+                                       types.npytypes.Array)
+                            and fname in ('copy', 'astype', 'sum', 'mean',
+                                          'min', 'max'))
+            if module == 'numpy':
+                func = getattr(np, fname, None)
+                if isinstance(func, np.ufunc):
+                    return len(call.args) > func.nin or bool(call.kws)
+                return fname not in ('copy', 'sum', 'mean', 'min', 'max',
+                                     'empty_like', 'zeros_like', 'ones_like',
+                                     'full_like')
+            return (fname, module) not in (
+                ('len', 'builtins'),
+                ('assert_equiv', 'numba.parfors.array_analysis'))
+
+        links = []
+        for label, block in blocks.items():
+            for inst in block.find_insts(ir.Assign):
+                # Outside of the loop only follow plain copies like ``s = t``,
+                # other views may not overlap.
+                if (refers_to_memory(inst.target)
+                        and (label in loop_body
+                             or isinstance(inst.value, ir.Var))):
+                    links.extend({inst.target.name, var.name}
+                                 for var in shared_with(inst.value)
+                                 if refers_to_memory(var))
+        aliases = {name}
+        size = 0
+        while size != len(aliases):
+            size = len(aliases)
+            for link in links:
+                if not aliases.isdisjoint(link):
+                    aliases |= link
+
+        def may_write(inst):
+            if isinstance(inst, (ir.SetItem, ir.StaticSetItem, ir.SetAttr)):
+                return inst.target.name in aliases
+            value = getattr(inst, 'value', None)
+            if not isinstance(value, ir.Expr):
+                return False
+            if value.op == 'inplace_binop':
+                return value.lhs.name in aliases
+            return (value.op == 'call' and call_may_write(value)
+                    and any(var.name in aliases for var in value.list_vars()))
+
+        for label in loop_body:
+            for inst in blocks[label].body:
+                if may_write(inst):
+                    scope = blocks[label].scope
+                    unversioned = scope.get_exact(name).unversioned_name
+                    msg = (f"Reduction variable {unversioned} is assigned a "
+                           "new array in the loop, but the array may be "
+                           "modified in place here. This is not supported in "
+                           "a prange.")
+                    raise errors.UnsupportedRewriteError(msg, inst.loc)
 
     def _is_parallel_loop(self, func_var, call_table):
         # prange can be either getattr (numba.prange) or global (prange)
@@ -3056,13 +3170,13 @@ class ParforPass(ParforPassStates):
                                        self.typingctx, self.targetctx,
                                        self.flags)
             stencil_pass.run()
+        prange_updates = frozenset()
+        if self.options.prange:
+            prange_updates = ConvertLoopPass(self).find_array_updates(
+                self.func_ir.blocks)
         if self.options.setitem:
             ConvertSetItemPass(self).run(self.func_ir.blocks)
         if self.options.numpy:
-            prange_updates = frozenset()
-            if self.options.prange:
-                prange_updates = ConvertLoopPass(self).find_array_updates(
-                    self.func_ir.blocks)
             ConvertNumpyPass(self).run(self.func_ir.blocks, prange_updates)
         if self.options.reduction:
             ConvertReducePass(self).run(self.func_ir.blocks)
