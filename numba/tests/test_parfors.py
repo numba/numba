@@ -2541,6 +2541,70 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
 
         self.check(test_impl, np.arange(40.).reshape(10, 4))
 
+    def test_array_reduction_rebind_skipped_updates(self):
+        # s is still the initial array if no update runs
+        def add(seed, x, mask):
+            s = seed
+            for i in prange(len(x)):
+                if mask[i]:
+                    s = s + x[i]
+            s[0] = 99
+            return s
+
+        def div(seed, x, mask):
+            s = seed
+            for i in prange(len(x)):
+                if mask[i]:
+                    s = s / x[i]
+            s[0] = 99
+            return s
+
+        def two_accumulators(seed, x, mask):
+            s = seed
+            t = x[0]
+            for i in prange(len(x)):
+                if mask[i]:
+                    s = s + x[i]
+                t = t * x[i]
+            s[0] = 99
+            t[0] = 99
+            return s + t
+
+        def nested(seed, x, mask):
+            s = seed
+            for _ in range(3):
+                for i in prange(len(x)):
+                    for j in prange(2):
+                        if mask[i]:
+                            s = s + x[i]
+                s[0] += 1
+            return s
+
+        n = 20
+        nothing = np.zeros(n, dtype=np.bool_)
+        first = np.arange(n) == 0
+        last = np.arange(n) == n - 1
+        x = np.arange(1., 1 + 4 * n).reshape(n, 4)
+        cases = {'skipped': (x, nothing), 'no iterations': (x[:0], nothing),
+                 'first': (x, first), 'last': (x, last),
+                 'all': (x, ~nothing), 'zeros': (x * 0, first)}
+        for impl in (add, div, two_accumulators, nested):
+            for options in ({}, {'no_rewrites': True}):
+                cfunc = njit(parallel=True, **options)(impl)
+                for name, (x_, mask) in cases.items():
+                    if impl is two_accumulators and len(x_) == 0:
+                        continue
+                    if impl is div and name == 'zeros':
+                        continue
+                    with self.subTest(impl.__name__, case=name, **options):
+                        seed, expected_seed = np.ones(4), np.ones(4)
+                        x1, x2 = x_.copy(), x_.copy()
+                        got = cfunc(seed, x1, mask)
+                        expected = impl(expected_seed, x2, mask)
+                        np.testing.assert_allclose(got, expected)
+                        np.testing.assert_array_equal(seed, expected_seed)
+                        np.testing.assert_array_equal(x1, x2)
+
     def test_array_reduction_rebind_no_performance_warning(self):
         # issue #11062
         def test_impl(x):
