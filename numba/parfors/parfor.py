@@ -2782,6 +2782,7 @@ class ConvertLoopPass:
         usedefs = compute_use_defs(blocks)
         live_map = compute_live_map(cfg, blocks, usedefs.usemap, usedefs.defmap)
         typemap = self.pass_states.typemap
+        func_ir = self.pass_states.func_ir
 
         def derived_from(name, assigned_from):
             derived = set()
@@ -2809,7 +2810,7 @@ class ConvertLoopPass:
                     if isinstance(value, ir.Var):
                         assigned_from[value.name].add(target)
                     elif isinstance(value, ir.Expr):
-                        for var in self._get_vars_read(value):
+                        for var in _get_vars_read(value, func_ir):
                             assigned_from[var.name].add(target)
                         if (value.op in ('arrayexpr', 'binop') and isinstance(
                                 typemap[target], types.npytypes.Array)):
@@ -2828,26 +2829,6 @@ class ConvertLoopPass:
                     self._check_no_writes(name, blocks, loop.body)
                     self._check_no_reads(name, found, blocks, loop.body)
         return updates
-
-    def _get_vars_read(self, value):
-        """Variables used by *value*, without arrays of which only the shape or
-        type matters.
-        """
-        if value.op == 'getattr' and value.attr in (
-                'shape', 'size', 'ndim', 'dtype', 'strides', 'itemsize',
-                'nbytes'):
-            return []
-        callname = guard(find_callname, self.pass_states.func_ir, value,
-                         self.pass_states.typemap)
-        if callname == ('assert_equiv', 'numba.parfors.array_analysis'):
-            return []
-        if value.op == 'call' and value.args and callname in (
-                ('len', 'builtins'), ('empty_like', 'numpy'),
-                ('zeros_like', 'numpy'), ('ones_like', 'numpy'),
-                ('full_like', 'numpy')):
-            return [var for var in value.list_vars()
-                    if var.name != value.args[0].name]
-        return value.list_vars()
 
     def _check_no_writes(self, name, blocks, loop_body):
         """
@@ -2958,7 +2939,7 @@ class ConvertLoopPass:
                 return inst.list_vars()
             if isinstance(inst.value, ir.Expr) and (
                     inst.target.name not in updates):
-                return self._get_vars_read(inst.value)
+                return _get_vars_read(inst.value, self.pass_states.func_ir)
             return []
 
         for label in loop_body:
@@ -3991,6 +3972,25 @@ _RedVarInfo = make_dataclass(
 )
 
 
+def _get_vars_read(value, func_ir):
+    """Variables used by the expression *value*, without arrays of which only
+    the shape or type matters.
+    """
+    if value.op == 'getattr' and value.attr in (
+            'shape', 'size', 'ndim', 'dtype', 'strides', 'itemsize', 'nbytes'):
+        return []
+    callname = guard(find_callname, func_ir, value)
+    if callname == ('assert_equiv', 'numba.parfors.array_analysis'):
+        return []
+    if value.op == 'call' and value.args and callname in (
+            ('len', 'builtins'), ('empty_like', 'numpy'),
+            ('zeros_like', 'numpy'), ('ones_like', 'numpy'),
+            ('full_like', 'numpy')):
+        return [var for var in value.list_vars()
+                if var.name != value.args[0].name]
+    return value.list_vars()
+
+
 def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=None,
         reduce_varnames=None, param_uses=None, param_nodes=None,
         var_to_param=None, definitions=None):
@@ -4029,11 +4029,13 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
                 used_vars = []
                 if isinstance(rhs, ir.Var):
                     used_vars = [rhs.name]
+                    var_to_param[rhs.name] = cur_param
                 elif isinstance(rhs, ir.Expr):
                     used_vars = [v.name for v in stmt.value.list_vars()]
+                    # The shape of another reduction variable may be used
+                    for v in _get_vars_read(rhs, func_ir):
+                        var_to_param[v.name] = cur_param
                 param_uses[cur_param].extend(used_vars)
-                for v in used_vars:
-                    var_to_param[v] = cur_param
                 # save copy of dependent stmt
                 stmt_cp = copy.deepcopy(stmt)
                 if stmt.value in calltypes:

@@ -2883,6 +2883,42 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                                          np.shares_memory(expected,
                                                           expected_seed))
 
+    def test_array_reduction_rebind_shape_in_other_reduction(self):
+        def size(x):
+            s, t, n = np.zeros(x.shape[1]), np.zeros(x.shape[1]), 0
+            for i in prange(len(x)):
+                s = s + x[i]
+                t = t + s.size
+                for j in range(2):
+                    n += j
+            return s, t, n
+
+        def shape(x):
+            s, m, n = np.zeros(x.shape[1]), 0, 0
+            for i in prange(len(x)):
+                s = s + x[i]
+                m += s.shape[0]
+                for j in range(2):
+                    n += j
+            return s, m, n
+
+        def like(x):
+            s, t, n = np.zeros(x.shape[1]), np.zeros(x.shape[1]), 0
+            for i in prange(len(x)):
+                s = s + x[i]
+                t = t + np.ones_like(s)
+                for j in range(2):
+                    n += j
+            return s, t, n
+
+        x = np.arange(40.).reshape(10, 4)
+        for impl in (size, shape, like):
+            for options in ({}, {'no_rewrites': True}):
+                with self.subTest(impl.__name__, **options):
+                    cfunc = njit(parallel=True, **options)(impl)
+                    for got, expected in zip(cfunc(x), impl(x)):
+                        np.testing.assert_array_equal(got, expected)
+
     def test_array_reduction_rebind_read_outside_prange(self):
         # Only reads in the prange that carries the array matter
         def local_accumulator(x):
