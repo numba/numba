@@ -2078,7 +2078,11 @@ class ConvertNumpyPass:
         self.pass_states = pass_states
         self.rewritten = []
 
-    def run(self, blocks):
+    def run(self, blocks, prange_updates=frozenset()):
+        """
+        Array expressions assigned to a name in *prange_updates* are left as
+        they are, see ConvertLoopPass.find_array_updates().
+        """
         pass_states = self.pass_states
         topo_order = find_topo_order(blocks)
         # variables available in the program so far (used for finding map
@@ -2093,7 +2097,8 @@ class ConvertNumpyPass:
                     expr = instr.value
                     lhs = instr.target
                     lhs_typ = self.pass_states.typemap[lhs.name]
-                    if self._is_C_or_F_order(lhs_typ):
+                    if (self._is_C_or_F_order(lhs_typ)
+                            and lhs.name not in prange_updates):
                         if guard(self._is_supported_npycall, expr):
                             new_instr = self._numpy_to_parfor(equiv_set, lhs, expr)
                             if new_instr is not None:
@@ -2762,6 +2767,192 @@ class ConvertLoopPass:
                         print("parfor from loop")
                         parfor.dump()
 
+    def find_array_updates(self, blocks):
+        """
+        Return the names assigned from an array expression that updates an array
+        carried between the iterations of a prange, e.g. ``s = s + x[i]``.
+        Converting such an expression to a parfor would hide the reduction.
+
+        Raise if the loop may also modify such an array in place or reads it
+        for anything else. This has to run before the other conversions, which
+        rewrite the statements that do so.
+        """
+        call_table, _ = get_call_table(blocks)
+        cfg = compute_cfg_from_blocks(blocks)
+        usedefs = compute_use_defs(blocks)
+        live_map = compute_live_map(cfg, blocks, usedefs.usemap, usedefs.defmap)
+        typemap = self.pass_states.typemap
+        func_ir = self.pass_states.func_ir
+
+        def derived_from(name, assigned_from):
+            derived = set()
+            pending = [name]
+            while pending:
+                new = assigned_from[pending.pop()] - derived
+                derived |= new
+                pending.extend(new)
+            return derived
+
+        updates = set()
+        for loop in cfg.loops().values():
+            if len(loop.entries) != 1 or len(loop.exits) != 1:
+                continue
+            entry, = loop.entries
+            if not any(self._is_parallel_loop(call.func.name, call_table)
+                       for call in blocks[entry].find_exprs(op='call')):
+                continue
+
+            assigned_from = defaultdict(set)
+            array_targets = set()
+            for label in loop.body:
+                for inst in blocks[label].find_insts(ir.Assign):
+                    target, value = inst.target.name, inst.value
+                    if isinstance(value, ir.Var):
+                        assigned_from[value.name].add(target)
+                    elif isinstance(value, ir.Expr):
+                        for var in _get_vars_read(value, func_ir):
+                            assigned_from[var.name].add(target)
+                        if (value.op in ('arrayexpr', 'binop') and isinstance(
+                                typemap[target], types.npytypes.Array)):
+                            array_targets.add(target)
+            if not array_targets:
+                continue
+
+            for name in live_map[loop.header]:
+                if not isinstance(typemap[name], types.npytypes.Array):
+                    continue
+                found = {target for target in
+                         array_targets & derived_from(name, assigned_from)
+                         if name in derived_from(target, assigned_from)}
+                if found:
+                    updates |= found
+                    self._check_no_writes(name, blocks, loop.body)
+                    self._check_no_reads(name, found, blocks, loop.body)
+        return updates
+
+    def _check_no_writes(self, name, blocks, loop_body):
+        """
+        Raise if the blocks in *loop_body* may modify the array *name* in
+        place, directly or through another name for the same memory.
+        """
+        typemap = self.pass_states.typemap
+        func_ir = self.pass_states.func_ir
+
+        def refers_to_memory(var):
+            def check(typ):
+                if isinstance(typ, types.BaseTuple):
+                    return any(check(t) for t in typ.types)
+                return not isinstance(typ, (types.Number, types.Boolean,
+                                            types.SliceType, types.DType))
+            return check(typemap[var.name])
+
+        def shared_with(value):
+            """Operands that the result can share memory with"""
+            if isinstance(value, ir.Var):
+                return [value]
+            if (not isinstance(value, ir.Expr)
+                    or value.op in ('arrayexpr', 'binop', 'unary', 'call')):
+                return []
+            if value.op == 'inplace_binop':
+                return [value.lhs]
+            if value.op in ('getitem', 'static_getitem'):
+                return [value.value]
+            return value.list_vars()
+
+        def call_may_write(call):
+            fname, module = guard(find_callname, func_ir, call,
+                                  typemap) or (None, None)
+            if isinstance(module, ir.Var):
+                return not (isinstance(typemap[module.name],
+                                       types.npytypes.Array)
+                            and fname in ('copy', 'astype', 'sum', 'mean',
+                                          'min', 'max'))
+            if module == 'numpy':
+                func = getattr(np, fname, None)
+                if isinstance(func, np.ufunc):
+                    return len(call.args) > func.nin or bool(call.kws)
+                return fname not in ('copy', 'sum', 'mean', 'min', 'max',
+                                     'empty_like', 'zeros_like', 'ones_like',
+                                     'full_like')
+            return (fname, module) not in (
+                ('len', 'builtins'),
+                ('assert_equiv', 'numba.parfors.array_analysis'))
+
+        links = []
+        for label, block in blocks.items():
+            for inst in block.find_insts(ir.Assign):
+                # Outside of the loop only follow plain copies like ``s = t``,
+                # other views may not overlap.
+                if (refers_to_memory(inst.target)
+                        and (label in loop_body
+                             or isinstance(inst.value, ir.Var))):
+                    links.extend({inst.target.name, var.name}
+                                 for var in shared_with(inst.value)
+                                 if refers_to_memory(var))
+        aliases = {name}
+        size = 0
+        while size != len(aliases):
+            size = len(aliases)
+            for link in links:
+                if not aliases.isdisjoint(link):
+                    aliases |= link
+
+        def may_write(inst):
+            if isinstance(inst, (ir.SetItem, ir.StaticSetItem, ir.SetAttr)):
+                return inst.target.name in aliases
+            value = getattr(inst, 'value', None)
+            if not isinstance(value, ir.Expr):
+                return False
+            if value.op == 'inplace_binop':
+                return value.lhs.name in aliases
+            return (value.op == 'call' and call_may_write(value)
+                    and any(var.name in aliases for var in value.list_vars()))
+
+        for label in loop_body:
+            for inst in blocks[label].body:
+                if may_write(inst):
+                    scope = blocks[label].scope
+                    unversioned = scope.get_exact(name).unversioned_name
+                    msg = (f"Reduction variable {unversioned} is assigned a "
+                           "new array in the loop, but the array may be "
+                           "modified in place here. This is not supported in "
+                           "a prange.")
+                    raise errors.UnsupportedRewriteError(msg, inst.loc)
+
+    def _check_no_reads(self, name, updates, blocks, loop_body):
+        """
+        Raise if the blocks in *loop_body* use the contents of the array *name*
+        for anything but *updates*. Each thread only has a partial result.
+        """
+        partial = {name} | updates
+        size = 0
+        while size != len(partial):
+            size = len(partial)
+            for label in loop_body:
+                partial |= {inst.target.name
+                            for inst in blocks[label].find_insts(ir.Assign)
+                            if isinstance(inst.value, ir.Var)
+                            and inst.value.name in partial}
+
+        def vars_read(inst):
+            if not isinstance(inst, ir.Assign):
+                return inst.list_vars()
+            if isinstance(inst.value, ir.Expr) and (
+                    inst.target.name not in updates):
+                return _get_vars_read(inst.value, self.pass_states.func_ir)
+            return []
+
+        for label in loop_body:
+            for inst in blocks[label].body:
+                if any(var.name in partial for var in vars_read(inst)):
+                    scope = blocks[label].scope
+                    unversioned = scope.get_exact(name).unversioned_name
+                    msg = (f"Reduction variable {unversioned} is assigned a "
+                           "new array in the loop, but its contents are read "
+                           "here. Each thread only has a partial result, so "
+                           "this is not supported in a prange.")
+                    raise errors.UnsupportedRewriteError(msg, inst.loc)
+
     def _is_parallel_loop(self, func_var, call_table):
         # prange can be either getattr (numba.prange) or global (prange)
         if func_var not in call_table:
@@ -2998,10 +3189,14 @@ class ParforPass(ParforPassStates):
                                        self.typingctx, self.targetctx,
                                        self.flags)
             stencil_pass.run()
+        prange_updates = frozenset()
+        if self.options.prange:
+            prange_updates = ConvertLoopPass(self).find_array_updates(
+                self.func_ir.blocks)
         if self.options.setitem:
             ConvertSetItemPass(self).run(self.func_ir.blocks)
         if self.options.numpy:
-            ConvertNumpyPass(self).run(self.func_ir.blocks)
+            ConvertNumpyPass(self).run(self.func_ir.blocks, prange_updates)
         if self.options.reduction:
             ConvertReducePass(self).run(self.func_ir.blocks)
         if self.options.prange:
@@ -3777,9 +3972,28 @@ _RedVarInfo = make_dataclass(
 )
 
 
+def _get_vars_read(value, func_ir):
+    """Variables used by the expression *value*, without arrays of which only
+    the shape or type matters.
+    """
+    if value.op == 'getattr' and value.attr in (
+            'shape', 'size', 'ndim', 'dtype', 'strides', 'itemsize', 'nbytes'):
+        return []
+    callname = guard(find_callname, func_ir, value)
+    if callname == ('assert_equiv', 'numba.parfors.array_analysis'):
+        return []
+    if value.op == 'call' and value.args and callname in (
+            ('len', 'builtins'), ('empty_like', 'numpy'),
+            ('zeros_like', 'numpy'), ('ones_like', 'numpy'),
+            ('full_like', 'numpy')):
+        return [var for var in value.list_vars()
+                if var.name != value.args[0].name]
+    return value.list_vars()
+
+
 def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=None,
         reduce_varnames=None, param_uses=None, param_nodes=None,
-        var_to_param=None):
+        var_to_param=None, definitions=None):
     """find variables that are updated using their previous values and an array
     item accessed with parfor index, e.g. s = s+A[i]
     """
@@ -3796,6 +4010,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
         param_nodes = defaultdict(list)
     if var_to_param is None:
         var_to_param = {}
+    if definitions is None:
+        definitions = build_parfor_definitions(parfor)
 
     blocks = wrap_parfor_blocks(parfor)
     topo_order = find_topo_order(blocks)
@@ -3813,11 +4029,13 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
                 used_vars = []
                 if isinstance(rhs, ir.Var):
                     used_vars = [rhs.name]
+                    var_to_param[rhs.name] = cur_param
                 elif isinstance(rhs, ir.Expr):
                     used_vars = [v.name for v in stmt.value.list_vars()]
+                    # The shape of another reduction variable may be used
+                    for v in _get_vars_read(rhs, func_ir):
+                        var_to_param[v.name] = cur_param
                 param_uses[cur_param].extend(used_vars)
-                for v in used_vars:
-                    var_to_param[v] = cur_param
                 # save copy of dependent stmt
                 stmt_cp = copy.deepcopy(stmt)
                 if stmt.value in calltypes:
@@ -3826,7 +4044,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
             if isinstance(stmt, Parfor):
                 # recursive parfors can have reductions like test_prange8
                 get_parfor_reductions(func_ir, stmt, parfor_params, calltypes,
-                    reductions, reduce_varnames, None, param_nodes, var_to_param)
+                    reductions, reduce_varnames, None, param_nodes,
+                    var_to_param, definitions)
 
     for param, used_vars in param_uses.items():
         # a parameter is a reduction variable if its value is used to update it
@@ -3835,6 +4054,8 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
         param_name = param.name
         if param_name in used_vars and param_name not in reduce_varnames:
             param_nodes[param].reverse()
+            _arrayexpr_updates_to_binops(param, param_nodes[param],
+                                         parfor_params, definitions, calltypes)
             reduce_nodes = get_reduce_nodes(param, param_nodes[param], func_ir)
             # Certain kinds of ill-formed Python (like potentially undefined
             # variables) in combination with SSA can make things look like
@@ -3858,6 +4079,108 @@ def get_parfor_reductions(func_ir, parfor, parfor_params, calltypes, reductions=
                 )
 
     return reduce_varnames, reductions
+
+
+def _arrayexpr_updates_to_binops(param, nodes, parfor_params, definitions,
+                                 calltypes):
+    """
+    Rewrite array updates of *param* such as ``s = s + 2 * x[i]`` in *nodes* to
+    ``s = s + $operand``, the form scalar updates have. *nodes* are copies, the
+    parfor body still evaluates the array expression.
+
+    Raise if *param* is updated like this but can also get a value that is not
+    the result of a compatible update. *definitions* has all the values
+    assigned to each name in the parfor.
+    """
+    def used_names(value):
+        if isinstance(value, ir.Var):
+            return [value.name]
+        if isinstance(value, ir.Expr):
+            return [var.name for var in value.list_vars()]
+        return []
+
+    def creates_array(value):
+        if not isinstance(value, ir.Expr):
+            return False
+        if value.op == 'binop' and value in calltypes:
+            return isinstance(calltypes[value].return_type,
+                              types.npytypes.Array)
+        return value.op == 'arrayexpr'
+
+    # Names computed from param
+    derived = set()
+    new = {param.name}
+    while new:
+        derived |= new
+        new = {name for name, values in definitions.items()
+               if name not in derived
+               and any(not derived.isdisjoint(used_names(value))
+                       for value in values)}
+
+    if not any(creates_array(node.value) for node in nodes
+               if node.target.name in derived):
+        return
+
+    def split_update(value):
+        """Return the operator and accumulator of ``s op <operand>``"""
+        if not isinstance(value, ir.Expr):
+            return None
+        if value.op == 'arrayexpr':
+            fn, args = value.expr
+        elif value.op in ('binop', 'inplace_binop'):
+            fn, args = value.fn, (value.lhs, value.rhs)
+        else:
+            return None
+        if fn in (operator.sub, operator.truediv, operator.iadd,
+                  operator.isub, operator.imul, operator.itruediv):
+            args = args[:1]
+        elif fn not in (operator.add, operator.mul):
+            return None
+        if sum(name in derived for name in used_names(value)) != 1:
+            return None
+        for arg in args:
+            if isinstance(arg, ir.Var) and arg.name in derived:
+                return fn, arg
+        return None
+
+    # Follow every value that can reach param
+    same_reduction = {operator.sub: operator.add,
+                      operator.truediv: operator.mul}
+    ops = set()
+    checked = set()
+    pending = {param.name}
+    while pending:
+        name = pending.pop()
+        checked.add(name)
+        updates = [value if isinstance(value, ir.Var) else split_update(value)
+                   for value in definitions.get(name, [None])]
+        other_param = name in parfor_params and name != param.name
+        if other_param or None in updates:
+            raise ValueError("Use of reduction variable " +
+                             param.unversioned_name +
+                             " in an unsupported reduction function.")
+        for update in updates:
+            if isinstance(update, ir.Var):
+                source = update
+            else:
+                fn, source = update
+                ops.add(same_reduction.get(fn, fn))
+            if source.name not in checked:
+                pending.add(source.name)
+
+    if len(ops) > 1:
+        msg = ("Reduction variable %s has multiple conflicting "
+               "reduction operators." % param.unversioned_name)
+        raise errors.UnsupportedRewriteError(msg, param.loc)
+
+    for node in nodes:
+        update = split_update(node.value)
+        if (update is not None and node.target.name in checked
+                and node.value.op != 'inplace_binop'):
+            fn, accumulator = update
+            operand = ir.Var(node.target.scope, "$operand", node.loc)
+            node.value = ir.Expr.binop(fn, accumulator, operand, node.loc)
+
 
 def check_conflicting_reduction_operators(param, nodes):
     """In prange, a user could theoretically specify conflicting

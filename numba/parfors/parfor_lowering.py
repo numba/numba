@@ -142,6 +142,7 @@ def _lower_parfor_parallel_std(lowerer, parfor):
     # init reduction array allocation here.
     nredvars = len(parfor_redvars)
     redarrs = {}
+    rebound_flags = {}
     to_cleanup = []
     if nredvars > 0:
         # reduction arrays outer dimension equal to thread count
@@ -242,6 +243,26 @@ def _lower_parfor_parallel_std(lowerer, parfor):
             # Remember mapping of original reduction array to the newly created per-worker reduction array.
             redarrs[redvar.name] = redarr_var
             to_cleanup.append(redarr_var)
+
+            if _rebinds_array(redvar_typ, parfor_reddict[red_name]):
+                # Per-worker flags, set if the worker rebinds the variable.
+                np_zeros = pfbdr.bind_global_function(
+                    fobj=np.zeros,
+                    ftype=get_np_ufunc_typ(np.zeros, pfbdr._typingctx),
+                    args=(types.intp,),
+                    kws={'dtype': types.DType(types.boolean)}
+                )
+                bool_dt = pfbdr.make_const_variable(
+                    cval=pfbdr._typingctx.resolve_value_type(types.boolean),
+                    typ=types.DType(types.boolean),
+                )
+                rebound_var = pfbdr.assign(
+                    rhs=pfbdr.call(np_zeros, args=[num_threads_var, bool_dt]),
+                    typ=types.npytypes.Array(types.boolean, 1, "C"),
+                    name="rebound",
+                )
+                rebound_flags[red_name] = rebound_var
+                to_cleanup.append(rebound_var)
 
             init_val = parfor_reddict[red_name].init_val
 
@@ -349,14 +370,15 @@ def _lower_parfor_parallel_std(lowerer, parfor):
          func_arg_types,
          exp_name_to_tuple_var) = _create_gufunc_for_parfor_body(
             lowerer, parfor, typemap, typingctx, targetctx, flags, {},
-            bool(alias_map), index_var_typ, parfor.races)
+            bool(alias_map), index_var_typ, parfor.races, rebound_flags)
     finally:
         numba.parfors.parfor.sequential_parfor_lowering = False
 
     # get the shape signature
     func_args = ['sched'] + func_args
     num_reductions = len(parfor_redvars)
-    num_inputs = len(func_args) - len(parfor_output_arrays) - num_reductions
+    num_inputs = (len(func_args) - len(parfor_output_arrays)
+                  - len(rebound_flags) - num_reductions)
     if config.DEBUG_ARRAY_OPT:
         print("func_args = ", func_args)
         print("num_inputs = ", num_inputs)
@@ -398,6 +420,7 @@ def _lower_parfor_parallel_std(lowerer, parfor):
     if nredvars > 0:
         _parfor_lowering_finalize_reduction(
             parfor, redarrs, lowerer, parfor_reddict, num_threads_var,
+            rebound_flags,
         )
 
     # Cleanup reduction variable
@@ -420,9 +443,21 @@ _ReductionInfo = make_dataclass(
         "redarr_var",
         "redarr_typ",
         "init_val",
+        "rebound_var",
     ],
     frozen=True,
 )
+
+
+def _rebinds_array(redvar_typ, redvar_info):
+    """Is it an array updated with ``s = s <op> x``, which makes ``s`` refer to
+    a new array, and not with ``s <op>= x``?
+    """
+    values = [node.value for node in redvar_info.reduce_nodes]
+    return (isinstance(redvar_typ, types.npytypes.Array)
+            and redvar_info.redop is not None
+            and any(isinstance(value, ir.Expr) and value.op == 'binop'
+                    for value in values))
 
 
 def _parfor_lowering_finalize_reduction(
@@ -431,6 +466,7 @@ def _parfor_lowering_finalize_reduction(
         lowerer,
         parfor_reddict,
         thread_count_var,
+        rebound_flags,
     ):
     """Emit code to finalize the reduction from the intermediate values of
     each thread.
@@ -453,6 +489,7 @@ def _parfor_lowering_finalize_reduction(
             redarr_var=redarr_var,
             redarr_typ=redarr_typ,
             init_val=init_val,
+            rebound_var=rebound_flags.get(redvar_name),
         )
         # generate code for combining reduction variable with thread output
         handler = (_lower_trivial_inplace_binops
@@ -469,7 +506,9 @@ class ParforsUnexpectedReduceNodeError(InternalError):
 def _lower_trivial_inplace_binops(parfor, lowerer, thread_count_var, reduce_info):
     """Lower trivial inplace-binop reduction.
     """
+    intermediates = set()
     for inst in reduce_info.redvar_info.reduce_nodes:
+        intermediates.add(inst.target.name)
         # Var assigns to Var?
         if _lower_var_to_var_assign(lowerer, inst):
             pass
@@ -495,6 +534,9 @@ def _lower_trivial_inplace_binops(parfor, lowerer, thread_count_var, reduce_info
         if _fix_redvar_name_ssa_mismatch(parfor, lowerer, inst,
                                    reduce_info.redvar_name):
             break
+    # Only the reduction variable is visible outside of the parfor.
+    for name in intermediates - {reduce_info.redvar_name}:
+        lowerer.delvar(name)
     if config.DEBUG_ARRAY_OPT_RUNTIME:
         varname = reduce_info.redvar_name
         lowerer.print_variable(
@@ -548,6 +590,7 @@ def _lower_var_to_var_assign(lowerer, inst):
     """
     if isinstance(inst, ir.Assign) and isinstance(inst.value, ir.Var):
         loaded = lowerer.loadvar(inst.value.name)
+        lowerer.incref(lowerer.typeof(inst.value.name), loaded)
         lowerer.storevar(loaded, name=inst.target.name)
         return True
     return False
@@ -584,6 +627,24 @@ def _emit_binop_reduce_call(binop, lowerer, thread_count_var, reduce_info):
             c *= redarr[i]
         return c
 
+    # ``s = s + x`` must not modify the array that ``s`` referred to before the
+    # loop, and ``s`` still refers to that array if no update ran.
+    def rebind_add(thread_count, redarr, init, rebound):
+        if not rebound.any():
+            return init
+        c = init.copy()
+        for i in range(thread_count):
+            c += redarr[i]
+        return c
+
+    def rebind_mul(thread_count, redarr, init, rebound):
+        if not rebound.any():
+            return init
+        c = init.copy()
+        for i in range(thread_count):
+            c *= redarr[i]
+        return c
+
     kernel = {
         operator.iadd: reduction_add,
         operator.isub: reduction_add,
@@ -615,11 +676,15 @@ def _emit_binop_reduce_call(binop, lowerer, thread_count_var, reduce_info):
         )
         lowerer.lower_inst(res_print)
 
+    redvar_typ = reduce_info.redvar_typ
     arg_thread_count = lowerer.loadvar(thread_count_var.name)
-    args = (arg_thread_count, arg_arr, reduce_info.init_val)
-    sig = signature(
-        reduce_info.redvar_typ, types.uintp, redarr_typ, reduce_info.redvar_typ,
-    )
+    args = [arg_thread_count, arg_arr, reduce_info.init_val]
+    arg_types = [types.uintp, redarr_typ, redvar_typ]
+    if reduce_info.rebound_var is not None:
+        kernel = {reduction_add: rebind_add, reduction_mul: rebind_mul}[kernel]
+        args.append(lowerer.loadvar(reduce_info.rebound_var.name))
+        arg_types.append(lowerer.typeof(reduce_info.rebound_var.name))
+    sig = signature(redvar_typ, *arg_types)
 
     redvar_result = ctx.compile_internal(builder, kernel, sig, args)
     return redvar_result
@@ -670,6 +735,7 @@ def _fix_redvar_name_ssa_mismatch(parfor, lowerer, inst, redvar_name):
             # assignment to put target var into redvar.
             if redvar_name != inst.target.name:
                 val = lowerer.loadvar(inst.target.name)
+                lowerer.incref(lowerer.typeof(inst.target.name), val)
                 lowerer.storevar(val, name=redvar_name)
                 return True
 
@@ -1089,7 +1155,8 @@ def _create_gufunc_for_parfor_body(
         locals,
         has_aliases,
         index_var_typ,
-        races):
+        races,
+        rebound_flags):
     '''
     Takes a parfor and creates a gufunc function for its body.
     There are two parts to this function.
@@ -1219,6 +1286,10 @@ def _create_gufunc_for_parfor_body(
             assert(typemap[arr] == redarrsig)
         else:
             typemap[arr] = redarrsig
+
+    # The flags are arrays written by the gufunc, like the outputs.
+    parfor_outputs = (parfor_outputs
+                      + [var.name for var in rebound_flags.values()])
 
     # Reorder all the params so that inputs go first then outputs.
     parfor_params = parfor_inputs + parfor_outputs + parfor_redarrs
@@ -1428,6 +1499,12 @@ def _create_gufunc_for_parfor_body(
         if config.DEBUG_ARRAY_OPT_RUNTIME:
             gufunc_txt += "    print(\"final reduction value\",ParallelAcceleratorGufuncThreadId," + param_dict[var] + ")\n"
             gufunc_txt += "    print(\"final reduction array\",ParallelAcceleratorGufuncThreadId," + param_dict[arr] + ")\n"
+        if var in rebound_flags:
+            flags_arg = param_dict[rebound_flags[var].name]
+            gufunc_txt += (
+                f"    {flags_arg}[{gufunc_thread_id_var}] |= "
+                f"{param_dict[var]} is not "
+                f"{param_dict[arr]}[{gufunc_thread_id_var}]\n")
         # After the gufunc loops, copy the accumulated temp value back to reduction array.
         gufunc_txt += "    " + param_dict[arr] + \
             "[" + gufunc_thread_id_var + "] = " + param_dict[var] + "\n"
