@@ -2773,8 +2773,9 @@ class ConvertLoopPass:
         carried between the iterations of a prange, e.g. ``s = s + x[i]``.
         Converting such an expression to a parfor would hide the reduction.
 
-        Raise if the loop may also modify such an array in place. This has to
-        run before the other conversions, which rewrite the writes.
+        Raise if the loop may also modify such an array in place or reads it
+        for anything else. This has to run before the other conversions, which
+        rewrite the statements that do so.
         """
         call_table, _ = get_call_table(blocks)
         cfg = compute_cfg_from_blocks(blocks)
@@ -2825,6 +2826,7 @@ class ConvertLoopPass:
                 if found:
                     updates |= found
                     self._check_no_writes(name, blocks, loop.body)
+                    self._check_no_reads(name, found, blocks, loop.body)
         return updates
 
     def _get_vars_read(self, value):
@@ -2837,6 +2839,8 @@ class ConvertLoopPass:
             return []
         callname = guard(find_callname, self.pass_states.func_ir, value,
                          self.pass_states.typemap)
+        if callname == ('assert_equiv', 'numba.parfors.array_analysis'):
+            return []
         if value.op == 'call' and value.args and callname in (
                 ('len', 'builtins'), ('empty_like', 'numpy'),
                 ('zeros_like', 'numpy'), ('ones_like', 'numpy'),
@@ -2932,6 +2936,40 @@ class ConvertLoopPass:
                            "new array in the loop, but the array may be "
                            "modified in place here. This is not supported in "
                            "a prange.")
+                    raise errors.UnsupportedRewriteError(msg, inst.loc)
+
+    def _check_no_reads(self, name, updates, blocks, loop_body):
+        """
+        Raise if the blocks in *loop_body* use the contents of the array *name*
+        for anything but *updates*. Each thread only has a partial result.
+        """
+        partial = {name} | updates
+        size = 0
+        while size != len(partial):
+            size = len(partial)
+            for label in loop_body:
+                partial |= {inst.target.name
+                            for inst in blocks[label].find_insts(ir.Assign)
+                            if isinstance(inst.value, ir.Var)
+                            and inst.value.name in partial}
+
+        def vars_read(inst):
+            if not isinstance(inst, ir.Assign):
+                return inst.list_vars()
+            if isinstance(inst.value, ir.Expr) and (
+                    inst.target.name not in updates):
+                return self._get_vars_read(inst.value)
+            return []
+
+        for label in loop_body:
+            for inst in blocks[label].body:
+                if any(var.name in partial for var in vars_read(inst)):
+                    scope = blocks[label].scope
+                    unversioned = scope.get_exact(name).unversioned_name
+                    msg = (f"Reduction variable {unversioned} is assigned a "
+                           "new array in the loop, but its contents are read "
+                           "here. Each thread only has a partial result, so "
+                           "this is not supported in a prange.")
                     raise errors.UnsupportedRewriteError(msg, inst.loc)
 
     def _is_parallel_loop(self, func_var, call_table):

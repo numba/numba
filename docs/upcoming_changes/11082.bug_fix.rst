@@ -5,8 +5,9 @@ With ``parallel=True``, updating an array in a ``prange`` loop with
 ``s = s <op> <expr>`` silently returned the initial value of ``s``. This now
 works for ``+``, ``-``, ``*`` and ``/``. Unsupported updates, for example
 ``s = np.maximum(s, x[i])``, now raise an error, and so do loops that combine
-``s = s + x[i]`` with another assignment to ``s`` or with anything that may
-modify the array in place, such as ``s += x[i]`` or ``s[0] = 1``.
+``s = s + x[i]`` with another assignment to ``s``, with anything that may
+modify the array in place, such as ``s += x[i]`` or ``s[0] = 1``, or with
+anything else that reads the contents of ``s``, such as ``y[i] = s[0]``.
 
 This also fixes heap corruption when a ``prange`` loop containing an array
 reduction, including ``s += x[i]``, is nested in another loop.

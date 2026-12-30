@@ -2714,15 +2714,6 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
 
     def test_array_reduction_rebind_other_assignment(self):
         # Every assignment to the accumulator must be a supported update.
-        def view_of_accumulator(x):
-            s = np.zeros(x.shape[1])
-            for i in prange(len(x)):
-                if i % 2:
-                    s = s + x[i]
-                else:
-                    s = s[::-1] + x[i]
-            return s
-
         def overwrite(x):
             s = np.zeros(x.shape[1])
             for i in prange(len(x)):
@@ -2765,8 +2756,8 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
             return s, t
 
         msg = "Use of reduction variable [st] in an unsupported reduction"
-        for impl in (view_of_accumulator, overwrite,
-                     overwrite_with_outer_array, overwrite_in_while, swap):
+        for impl in (overwrite, overwrite_with_outer_array, overwrite_in_while,
+                     swap):
             for options in ({}, {'no_rewrites': True}):
                 with self.subTest(impl.__name__, **options):
                     cfunc = njit(parallel=True, **options)(impl)
@@ -2785,12 +2776,13 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
         exec(dedent(f"""
             def impl(seed, x, mask):
                 s = seed
+                n = 0
                 for i in prange(len(x)):
                     if mask[i]:
                         s = s + x[i]
                     else:
                         {statement}
-                return s
+                return s, n
             """), ns)
         return ns['impl']
 
@@ -2828,18 +2820,50 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                         cfunc(np.array([10, 20]), x, np.zeros(6, np.bool_))
 
     def test_array_reduction_rebind_and_read(self):
+        # Each thread only has a partial result, so s must not be read
         statements = [
-            't = s.copy(); t += x[i]',
-            't = np.copy(s); t[0] = 5',
-            't = np.zeros_like(s); t[0] = 5',
-            't = np.zeros(s.shape); t[0] = len(s)',
-            't = s.sum(); t += 1',
-            't = s[0]; t += 1',
-            't = np.sqrt(s); t[0] = 5',
-            't = x[i] + 1; t[0] = 0; s = s + t',
-            'for j in range(s.shape[0]): t = s[j]',
+            'x[i, 0] = s[0]',
+            'x[i] = s',
+            'x[i, 0] = s[s > 0].size',
+            't = x[i, int(s[0]) % 2:]; t += 1',
+            'x[i, 0] = x[i:i + 1].sum(axis=int(s[0]) % 2).size',
+            'x[i, 0] = s.sum()',
+            'x[i, 0] = (s * 2)[0]',
+            't = s; x[i, 0] = t[0]',
+            't = s.copy(); x[i, 0] = t[0]',
+            't = s + x[i]; s = t; x[i, 0] = t[0]',
+            'n += s[0]',
+            'if s[0] > 0: x[i, 0] = 5',
+            'if s[0] > 0: n += 1',
+            'if s[0] > 0: s = s + x[i]',
+            's = s + x[i, int(s[0]) % 2]',
+            's = s[::-1] + x[i]',
+            'for j in range(int(s[0])): n += 1',
+            'for j in prange(2): x[i, j] = s[j]',
+            'print(s[0])',
         ]
         x = np.arange(12.).reshape(6, 2)
+        msg = "Reduction variable s .* contents are read here"
+        for statement in statements:
+            impl = self.make_rebind_or(statement)
+            for options in ({}, {'no_rewrites': True}):
+                with self.subTest(statement, **options):
+                    cfunc = njit(parallel=True, **options)(impl)
+                    with self.assertRaisesRegex(errors.UnsupportedRewriteError,
+                                                msg):
+                        cfunc(np.array([10., 20.]), x, np.zeros(6, np.bool_))
+
+    def test_array_reduction_rebind_and_read_allowed(self):
+        # The shape of s and the initial array are the same in every thread
+        statements = [
+            'x[i, 0] = seed[0]',
+            'x[i] = seed',
+            'x[i, 0] = s.size + s.shape[0] + s.ndim + len(s)',
+            't = np.zeros_like(s); x[i] = t + 1',
+            't = x[i] + 1; t[0] = 0; s = s + t',
+            'for j in range(s.shape[0]): x[i, j] = seed[j]',
+            'if len(s) > 1: n += 1',
+        ]
         for statement in statements:
             impl = self.make_rebind_or(statement)
             for options in ({}, {'no_rewrites': True}):
@@ -2847,13 +2871,53 @@ class TestParforsLeaks(MemoryLeakMixin, TestParforsBase):
                 for mask in (np.zeros(6, np.bool_), np.arange(6) % 2 == 0):
                     with self.subTest(statement, mask=mask, **options):
                         seed, expected_seed = np.array([[10., 20.]] * 2)
-                        got = cfunc(seed, x, mask)
-                        expected = impl(expected_seed, x, mask)
+                        x, expected_x = np.arange(24.).reshape(2, 6, 2) % 12
+                        got, n = cfunc(seed, x, mask)
+                        expected, expected_n = impl(expected_seed, expected_x,
+                                                    mask)
                         np.testing.assert_array_equal(got, expected)
                         np.testing.assert_array_equal(seed, expected_seed)
+                        np.testing.assert_array_equal(x, expected_x)
+                        self.assertEqual(n, expected_n)
                         self.assertEqual(np.shares_memory(got, seed),
                                          np.shares_memory(expected,
                                                           expected_seed))
+
+    def test_array_reduction_rebind_read_outside_prange(self):
+        # Only reads in the prange that carries the array matter
+        def local_accumulator(x):
+            out = np.zeros(len(x))
+            for i in prange(len(x)):
+                t = np.zeros(x.shape[1])
+                for j in range(3):
+                    t = t + x[i]
+                    out[i] += t[0]
+            return out
+
+        def nested(x):
+            out = np.zeros(len(x))
+            for i in prange(len(x)):
+                t = np.zeros(x.shape[1])
+                for j in prange(3):
+                    t = t + x[i]
+                out[i] = t[0]
+            return out
+
+        def between_loops(x):
+            s = np.zeros(x.shape[1])
+            total = 0.
+            for _ in range(3):
+                for i in prange(len(x)):
+                    s = s + x[i]
+                total += s[0]
+            return s, total
+
+        x = np.arange(12).reshape(6, 2)
+        for impl in (local_accumulator, nested, between_loops):
+            with self.subTest(impl.__name__):
+                cfunc = njit(parallel=True)(impl)
+                for got, expected in zip(cfunc(x), impl(x)):
+                    np.testing.assert_array_equal(got, expected)
 
     def test_array_reduction_uses_own_shape(self):
         def attributes(x):
