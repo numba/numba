@@ -1154,6 +1154,110 @@ class TestCacheWithCpuSetting(DispatcherCacheUsecasesTest):
         self.assertEqual(key_modified[1][2], my_cpu_features)
 
 
+class TestCacheUnavailableTypes(DispatcherCacheUsecasesTest):
+    # Cached signatures and data can refer to types that no longer exist
+    # (#6018)
+    modname = "caching_unavailable_types_fodder"
+    helper_modname = "caching_unavailable_types_helper"
+
+    type_source = """
+from typing import NamedTuple
+class {name}(NamedTuple):
+    x: int
+"""
+    kernel_source = """
+from numba import njit
+@njit(cache=True)
+def get_x(p):
+    return p.x
+"""
+
+    def tearDown(self):
+        sys.modules.pop(self.helper_modname, None)
+        super().tearDown()
+
+    def write_module(self, source):
+        with open(self.modfile, "w") as f:
+            f.write(source)
+        return self.import_module()
+
+    def write_helper(self, source):
+        sys.modules.pop(self.helper_modname, None)
+        path = os.path.join(self.tempdir, self.helper_modname + ".py")
+        with open(path, "w") as f:
+            f.write(source)
+        return import_dynamic(self.helper_modname)
+
+    def test_renamed_in_same_file(self):
+        source = self.type_source + self.kernel_source
+        mod = self.write_module(source.format(name="Point"))
+        self.assertEqual(mod.get_x(mod.Point(1)), 1)
+        self.check_hits(mod.get_x, 0, 1)
+
+        mod = self.write_module(source.format(name="Position"))
+        self.assertEqual(mod.get_x(mod.Position(2)), 2)
+        self.check_hits(mod.get_x, 0, 1)
+        self.check_pycache(2)  # 1 index, 1 data
+
+        mod = self.import_module()
+        self.assertEqual(mod.get_x(mod.Position(3)), 3)
+        self.check_hits(mod.get_x, 1, 0)
+
+    def test_removed_from_other_file(self):
+        point = self.type_source.format(name="Point")
+        size = self.type_source.format(name="Size")
+        helper = self.write_helper(point + size)
+        mod = self.write_module(self.kernel_source)
+        self.assertEqual(mod.get_x(helper.Point(1)), 1)
+        self.assertEqual(mod.get_x(helper.Size(2)), 2)
+        self.check_hits(mod.get_x, 0, 2)
+
+        # The remaining type still hits
+        helper = self.write_helper(point)
+        mod = self.import_module()
+        self.assertEqual(mod.get_x(helper.Point(3)), 3)
+        self.check_hits(mod.get_x, 1, 0)
+
+        # Saving a new type keeps the entry of the removed one
+        box = self.type_source.format(name="Box")
+        helper = self.write_helper(point + box)
+        mod = self.import_module()
+        self.assertEqual(mod.get_x(helper.Box(4)), 4)
+        self.check_hits(mod.get_x, 0, 1)
+
+        helper = self.write_helper(point + box + size)
+        mod = self.import_module()
+        self.assertEqual(mod.get_x(helper.Point(5)), 5)
+        self.assertEqual(mod.get_x(helper.Box(6)), 6)
+        self.assertEqual(mod.get_x(helper.Size(7)), 7)
+        self.check_hits(mod.get_x, 3, 0)
+        self.check_pycache(4)  # 1 index, 3 data
+
+    def test_renamed_return_type(self):
+        helper_source = self.type_source + """
+from numba import njit
+@njit
+def make(x):
+    return {name}(x)
+"""
+        source = f"""
+from numba import njit
+from {self.helper_modname} import make
+@njit(cache=True)
+def call_make(x):
+    return make(x)
+"""
+        self.write_helper(helper_source.format(name="Point"))
+        mod = self.write_module(source)
+        self.assertEqual(mod.call_make(1).x, 1)
+        self.check_hits(mod.call_make, 0, 1)
+
+        helper = self.write_helper(helper_source.format(name="Position"))
+        mod = self.import_module()
+        self.assertIsInstance(mod.call_make(2), helper.Position)
+        self.check_hits(mod.call_make, 0, 1)
+
+
 class TestMultiprocessCache(BaseCacheTest):
 
     # Nested multiprocessing.Pool raises AssertionError:

@@ -10,6 +10,7 @@ import functools
 import hashlib
 import importlib
 import inspect
+import io
 import itertools
 import os
 import pickle
@@ -576,6 +577,32 @@ class CodeLibraryCacheImpl(CacheImpl):
         return '-'.join([self._filename_prefix, res])
 
 
+class _MissingGlobal:
+    """
+    Stands in for a global that a cached signature refers to but that no
+    longer exists. It is pickled as a reference to that global, so the
+    signature can be used again if the global comes back.
+    """
+    def __init__(self, module, name):
+        self._module = module
+        self._name = name
+
+    def __reduce__(self):
+        return _find_global, (self._module, self._name)
+
+
+class _IndexUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        try:
+            return super().find_class(module, name)
+        except (AttributeError, ImportError):
+            return _MissingGlobal(module, name)
+
+
+def _find_global(module, name):
+    return _IndexUnpickler(io.BytesIO()).find_class(module, name)
+
+
 class IndexDataCacheFile(object):
     """
     Implements the logic for the index file and data file used by a cache.
@@ -628,6 +655,9 @@ class IndexDataCacheFile(object):
             # write), so treat it as a miss and recompile it.
             self._warn_corrupt(self._data_path(data_name))
             return
+        except (AttributeError, ImportError):
+            # The data refers to a type that no longer exists.
+            return
 
     def _warn_corrupt(self, path):
         msg = f"Cache file {path!r} is corrupt and will be rebuilt."
@@ -660,6 +690,12 @@ class IndexDataCacheFile(object):
             # Index is corrupt or truncated, so rebuild the cache.
             self._warn_corrupt(self._index_path)
             return {}
+        except (AttributeError, ImportError):
+            # A signature refers to a type that no longer exists.
+            try:
+                stamp, overloads = _IndexUnpickler(io.BytesIO(data)).load()
+            except Exception:
+                return {}
         _cache_log("[cache] index loaded from %r", self._index_path)
         if stamp != self._source_stamp:
             # Cache is not fresh.  Stale data files will be eventually
