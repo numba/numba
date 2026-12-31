@@ -1,0 +1,7 @@
+Fix loading cached functions when a type no longer exists
+---------------------------------------------------------
+
+Calling a function compiled with ``cache=True`` raised ``AttributeError`` or
+``ModuleNotFoundError`` if the cache referred to a type that had since been
+renamed or removed. Overloads for existing types now load from the cache as
+usual.
